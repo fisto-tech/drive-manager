@@ -1,0 +1,12 @@
+{
+  "name": "fisto-drive-manager",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"blue,green\" \"php -d upload_max_filesize=100G -d post_max_size=0 -d max_execution_time=0 -d memory_limit=-1 -S localhost:8000 -t backend backend/router.php\" \"npm --prefix frontend run dev\"",
+    "build": "npm --prefix frontend run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
+

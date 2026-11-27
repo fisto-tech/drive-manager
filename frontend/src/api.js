@@ -1,0 +1,149 @@
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000/api';
+
+async function request(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    ...options,
+  });
+
+  const text = await res.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(`Invalid server response (${res.status}). Check backend/database.`);
+  }
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export const api = {
+  // Auth
+  me: () => request('/auth.php?action=me'),
+  login: (username, password) =>
+    request('/auth.php?action=login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request('/auth.php?action=logout', { method: 'POST' }),
+
+  // Employees (Superadmin)
+  getEmployees: () => request('/employees.php'),
+  createEmployee: (payload) =>
+    request('/employees.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteEmployee: (id) =>
+    request(`/employees.php?id=${id}`, { method: 'DELETE' }),
+
+  // Permissions (Superadmin)
+  getPermissions: () => request('/permissions.php'),
+  getOwnerFolders: (ownerId) =>
+    request(`/permissions.php?owner_id=${ownerId}`),
+  grantPermission: (payload) =>
+    request('/permissions.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  revokePermission: (id) =>
+    request(`/permissions.php?id=${id}`, { method: 'DELETE' }),
+
+  // Files & Folders
+  getRoots: () => request('/files.php?action=roots'),
+  listFolder: (folderId) =>
+    request(`/files.php?action=list&folder_id=${folderId}`),
+  createFolder: (parentId, name) =>
+    request('/files.php?action=create_folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parent_id: parentId, name }),
+    }),
+  uploadFiles: async (folderId, fileList, onProgress, onInit) => {
+    const file = Array.from(fileList)[0];
+    const { uploadUrl } = await request('/files.php?action=init_upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folder_id: folderId,
+        name: file.name,
+        mime_type: file.type || 'application/octet-stream',
+        relative_path: file._relativePath || file.webkitRelativePath || '',
+      }),
+    });
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      if (typeof onInit === 'function') {
+        onInit(xhr);
+      }
+      xhr.open('PUT', uploadUrl);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && typeof onProgress === 'function') {
+          onProgress(Math.round((e.loaded / e.total) * 100));
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve({ count: 1 });
+        } else {
+          reject(new Error(`Google Drive upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error during upload.'));
+      xhr.onabort = () => reject(new Error('Upload cancelled.'));
+      xhr.send(file);
+    });
+  },
+  getDownloadUrl: (fileId, name = '') =>
+    `${API_BASE}/files.php?action=download&file_id=${encodeURIComponent(fileId)}&name=${encodeURIComponent(name)}`,
+  getPreviewUrl: (fileId, name = '', mime = '') =>
+    `${API_BASE}/files.php?action=download&file_id=${encodeURIComponent(fileId)}&name=${encodeURIComponent(name)}&mime=${encodeURIComponent(mime)}&inline=1`,
+  deleteFile: (fileId) =>
+    request(`/files.php?action=delete_file&file_id=${fileId}`, {
+      method: 'DELETE',
+    }),
+  deleteFolder: (folderId) =>
+    request(`/files.php?action=delete_folder&folder_id=${folderId}`, {
+      method: 'DELETE',
+    }),
+  renameItem: (type, id, name) =>
+    request('/files.php?action=rename', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, id, name }),
+    }),
+  moveItem: (type, id, targetFolderId, oldParentGdriveId = null) =>
+    request('/files.php?action=move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type,
+        id,
+        target_folder_id: targetFolderId,
+        old_parent_gdrive_id: oldParentGdriveId,
+      }),
+    }),
+  copyItem: (id, targetFolderId) =>
+    request('/files.php?action=copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, target_folder_id: targetFolderId }),
+    }),
+
+  // Google Drive OAuth (Superadmin)
+  getGoogleStatus: () => request('/google_auth.php?action=status'),
+  getGoogleConnectUrl: () => request('/google_auth.php?action=connect'),
+  disconnectGoogle: () =>
+    request('/google_auth.php?action=disconnect', { method: 'POST' }),
+};
+
