@@ -46,12 +46,12 @@ import { EmployeesView, PermissionsView } from './AdminViews';
 function DriveLogo({ size = 22 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 87.3 78" aria-hidden="true">
-      <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
-      <path d="M43.65 25L29.9 1.2C28.55 2 27.4 3.1 26.6 4.5L1.2 48.5C.4 49.9 0 51.45 0 53h27.5z" fill="#00ac47" />
-      <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l5.85 11.5z" fill="#ea4335" />
-      <path d="M43.65 25L57.4 1.2C56.05.4 54.5 0 52.9 0H34.4c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
-      <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
-      <path d="M73.4 26.5l-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+      <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5z" fill="#1e3a8a" />
+      <path d="M43.65 25L29.9 1.2C28.55 2 27.4 3.1 26.6 4.5L1.2 48.5C.4 49.9 0 51.45 0 53h27.5z" fill="#6366f1" />
+      <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l5.85 11.5z" fill="#0891b2" />
+      <path d="M43.65 25L57.4 1.2C56.05.4 54.5 0 52.9 0H34.4c-1.6 0-3.15.45-4.5 1.2z" fill="#4338ca" />
+      <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2563eb" />
+      <path d="M73.4 26.5l-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#06b6d4" />
     </svg>
   );
 }
@@ -201,12 +201,17 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    loadRoots();
-    if (user.role === 'superadmin') {
+    if (tab === 'drive') {
+      loadRoots();
+    } else if (tab === 'employees' && user.role === 'superadmin') {
       loadEmployees();
+    } else if (tab === 'permissions' && user.role === 'superadmin') {
       loadPermissions();
+      if (employees.length === 0) {
+        loadEmployees();
+      }
     }
-  }, [user]);
+  }, [user, tab]);
 
   useEffect(() => {
     if (currentFolderId) {
@@ -265,6 +270,7 @@ export default function App() {
       setFiles(cached.files || []);
       setFolderLoading(true);
     } else {
+      setBreadcrumbs([]);
       setSubfolders([]);
       setFiles([]);
       setFolderLoading(true);
@@ -397,6 +403,7 @@ export default function App() {
 
     if (successCount > 0) {
       loadFolder(currentFolderId, true);
+      loadRoots();
       notify('success', `Uploaded ${successCount} file(s).`);
     }
   }
@@ -413,6 +420,7 @@ export default function App() {
           await api.deleteFile(fileId);
           if (detailsItem?.id === fileId) setDetailsItem(null);
           loadFolder(currentFolderId, true);
+          loadRoots();
           notify('success', 'File deleted.');
         } catch (err) {
           notify('error', err.message);
@@ -436,6 +444,7 @@ export default function App() {
             loadRoots();
           } else {
             loadFolder(currentFolderId, true);
+            loadRoots();
           }
           notify('success', 'Folder deleted.');
         } catch (err) {
@@ -1856,7 +1865,18 @@ export default function App() {
             }}
           >
             <div className="modal-header">
-              <span style={{ fontWeight: 600, fontSize: 15 }}>{dialog.title}</span>
+              <div className="modal-title-row">
+                <span className={`modal-icon-badge ${dialog.danger ? 'red' : 'blue'}`}>
+                  {dialog.title === 'Sign Out' ? (
+                    <LogOut size={16} />
+                  ) : dialog.danger ? (
+                    <Trash2 size={16} />
+                  ) : (
+                    <Pencil size={16} />
+                  )}
+                </span>
+                <span style={{ fontWeight: 600, fontSize: 15 }}>{dialog.title}</span>
+              </div>
               <button type="button" className="toast-close" onClick={() => setDialog(null)}>
                 <X size={18} />
               </button>

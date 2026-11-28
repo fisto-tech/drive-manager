@@ -57,7 +57,8 @@ if ($method === 'POST') {
         $gdriveId = null;
         $token = getValidGoogleAccessToken($pdo);
         if ($token) {
-            $gdriveId = gdriveCreateFolder($token, $rootFolderName, null);
+            $officeRootId = gdriveGetOrCreateRootFolder($token);
+            $gdriveId = gdriveCreateFolder($token, $rootFolderName, $officeRootId);
         }
 
         $folderStmt = $pdo->prepare(
@@ -81,6 +82,75 @@ if ($method === 'POST') {
     } catch (Throwable $e) {
         $pdo->rollBack();
         jsonResponse(['error' => 'Failed to create employee: ' . $e->getMessage()], 500);
+    }
+}
+
+if ($method === 'PUT') {
+    $id = (int)($_GET['id'] ?? 0);
+    if ($id <= 0) {
+        jsonResponse(['error' => 'Valid employee id is required.'], 400);
+    }
+
+    $input = getJsonInput();
+    $name = trim((string)($input['name'] ?? ''));
+    $username = trim((string)($input['username'] ?? ''));
+    $designation = trim((string)($input['designation'] ?? '')) ?: null;
+    $password = (string)($input['password'] ?? '');
+    $renameFolder = !empty($input['rename_folder']);
+
+    if ($name === '' || $username === '') {
+        jsonResponse(['error' => 'Name and username are required.'], 400);
+    }
+    if (!preg_match('/^[a-zA-Z0-9._-]{3,50}$/', $username)) {
+        jsonResponse(['error' => 'Username must be 3-50 characters (letters, numbers, ., _, -).'], 400);
+    }
+
+    $dup = $pdo->prepare('SELECT id FROM users WHERE username = ? AND id != ? LIMIT 1');
+    $dup->execute([$username, $id]);
+    if ($dup->fetch()) {
+        jsonResponse(['error' => 'Username already exists.'], 409);
+    }
+
+    $pdo->beginTransaction();
+    try {
+        if ($password !== '') {
+            $hash = password_hash($password, PASSWORD_BCRYPT);
+            $stmt = $pdo->prepare(
+                "UPDATE users SET name = ?, username = ?, designation = ?, password_hash = ? WHERE id = ? AND role = 'employee'"
+            );
+            $stmt->execute([$name, $username, $designation, $hash, $id]);
+        } else {
+            $stmt = $pdo->prepare(
+                "UPDATE users SET name = ?, username = ?, designation = ? WHERE id = ? AND role = 'employee'"
+            );
+            $stmt->execute([$name, $username, $designation, $id]);
+        }
+
+        if ($renameFolder) {
+            $newRootName = sanitizeSegment($name) . '_' . sanitizeSegment($username);
+            $pdo->prepare("UPDATE users SET root_folder = ? WHERE id = ? AND role = 'employee'")
+                ->execute([$newRootName, $id]);
+
+            $fStmt = $pdo->prepare('SELECT id, gdrive_id FROM folders WHERE owner_id = ? AND parent_id IS NULL LIMIT 1');
+            $fStmt->execute([$id]);
+            $rootFolder = $fStmt->fetch();
+            if ($rootFolder) {
+                $pdo->prepare('UPDATE folders SET name = ?, disk_path = ? WHERE id = ?')
+                    ->execute([$newRootName, $newRootName, $rootFolder['id']]);
+                if (!empty($rootFolder['gdrive_id'])) {
+                    $token = getValidGoogleAccessToken($pdo);
+                    if ($token) {
+                        gdriveRenameItem($token, $rootFolder['gdrive_id'], $newRootName);
+                    }
+                }
+            }
+        }
+
+        $pdo->commit();
+        jsonResponse(['message' => 'Employee updated.']);
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        jsonResponse(['error' => 'Failed to update employee: ' . $e->getMessage()], 500);
     }
 }
 

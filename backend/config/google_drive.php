@@ -113,6 +113,32 @@ function getValidGoogleAccessToken(PDO $pdo): ?string
     return $refreshed['access_token'];
 }
 
+function gdriveGetOrCreateRootFolder(string $token, string $name = 'office-drive-manager'): ?string
+{
+    $escaped = str_replace("'", "\\'", $name);
+    $q = urlencode("'root' in parents and mimeType = 'application/vnd.google-apps.folder' and name = '{$escaped}' and trashed = false");
+    $url = "https://www.googleapis.com/drive/v3/files?q={$q}&fields=files(id)&pageSize=1";
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
+    ]);
+    $resp = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($code >= 200 && $code < 300 && $resp) {
+        $data = json_decode($resp, true);
+        if (!empty($data['files'][0]['id'])) {
+            return $data['files'][0]['id'];
+        }
+    }
+
+    return gdriveCreateFolder($token, $name, null);
+}
+
 function gdriveCreateFolder(string $token, string $name, ?string $parentDriveId = null): ?string
 {
     $meta = [

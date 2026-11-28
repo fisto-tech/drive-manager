@@ -38,6 +38,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  updateEmployee: (id, payload) =>
+    request(`/employees.php?id=${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   deleteEmployee: (id) =>
     request(`/employees.php?id=${id}`, { method: 'DELETE' }),
 

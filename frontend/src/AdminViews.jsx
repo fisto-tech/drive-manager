@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
 import {
+  AtSign,
+  Briefcase,
+  Check,
   Eye,
   EyeOff,
   Folder,
   FolderOpen,
   Loader2,
+  Lock,
+  Pencil,
   Plus,
   Search,
   Shield,
   ShieldCheck,
   Trash2,
+  User,
   UserPlus,
   Users,
   X,
@@ -36,7 +42,8 @@ function Avatar({ name = '', tone = 'blue' }) {
 function PasswordInput({ value, onChange, placeholder, required }) {
   const [show, setShow] = useState(false);
   return (
-    <div className="password-wrap">
+    <div className="input-with-icon password-wrap">
+      <Lock size={15} className="input-leading-icon" />
       <input
         className="input"
         type={show ? 'text' : 'password'}
@@ -60,15 +67,49 @@ function PasswordInput({ value, onChange, placeholder, required }) {
 export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editEmp, setEditEmp] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
 
-  // Create form state
+  // Create / Edit form state
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [designation, setDesignation] = useState('');
   const [password, setPassword] = useState('');
+  const [renameFolder, setRenameFolder] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+
+  function openEditModal(emp) {
+    setEditEmp(emp);
+    setName(emp.name);
+    setUsername(emp.username);
+    setDesignation(emp.designation || '');
+    setPassword('');
+    setRenameFolder(false);
+  }
+
+  async function handleUpdate(e) {
+    e.preventDefault();
+    if (!editEmp) return;
+    setSavingEdit(true);
+    try {
+      await api.updateEmployee(editEmp.id, {
+        name,
+        username,
+        designation,
+        password,
+        rename_folder: renameFolder,
+      });
+      setEditEmp(null);
+      onRefresh();
+      notify('success', 'Employee updated.');
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -234,6 +275,14 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
                       </button>
                     )}
                     <button
+                      className="btn btn-secondary"
+                      style={{ padding: '5px 9px', fontSize: 12 }}
+                      onClick={() => openEditModal(emp)}
+                      title="Edit employee"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
                       className="btn btn-danger-ghost"
                       onClick={() => setConfirmDelete(emp)}
                       title="Delete employee"
@@ -265,10 +314,15 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
             onSubmit={handleCreate}
           >
             <div className="modal-header">
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 15 }}>Add New Employee</div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                  Creates an account and dedicated Google Drive root folder
+              <div className="modal-title-row">
+                <span className="modal-icon-badge blue">
+                  <UserPlus size={17} />
+                </span>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 15 }}>Add New Employee</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Creates an account and dedicated Google Drive root folder
+                  </div>
                 </div>
               </div>
               <button
@@ -282,33 +336,42 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
             <div style={{ padding: 20 }}>
               <div className="form-group">
                 <label>Full Name</label>
-                <input
-                  className="input"
-                  autoFocus
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. John Doe"
-                  required
-                />
+                <div className="input-with-icon">
+                  <User size={15} className="input-leading-icon" />
+                  <input
+                    className="input"
+                    autoFocus
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. John Doe"
+                    required
+                  />
+                </div>
               </div>
               <div className="form-group">
                 <label>Username</label>
-                <input
-                  className="input"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. FST01025"
-                  required
-                />
+                <div className="input-with-icon">
+                  <AtSign size={15} className="input-leading-icon" />
+                  <input
+                    className="input"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="e.g. FST01025"
+                    required
+                  />
+                </div>
               </div>
               <div className="form-group">
                 <label>Designation (Optional)</label>
-                <input
-                  className="input"
-                  value={designation}
-                  onChange={(e) => setDesignation(e.target.value)}
-                  placeholder="e.g. 3D, UI/UX, Developer"
-                />
+                <div className="input-with-icon">
+                  <Briefcase size={15} className="input-leading-icon" />
+                  <input
+                    className="input"
+                    value={designation}
+                    onChange={(e) => setDesignation(e.target.value)}
+                    placeholder="e.g. 3D, UI/UX, Developer"
+                  />
+                </div>
               </div>
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label>Password</label>
@@ -330,6 +393,118 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
                 <button className="btn btn-primary" type="submit" disabled={creating}>
                   {creating && <Loader2 size={15} className="spin" />}
                   {creating ? 'Creating...' : 'Create Employee'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Employee Modal Popup */}
+      {editEmp && (
+        <div className="modal-backdrop" onClick={() => setEditEmp(null)}>
+          <form
+            className="modal-card"
+            style={{ maxWidth: 440 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleUpdate}
+          >
+            <div className="modal-header">
+              <div className="modal-title-row">
+                <span className="modal-icon-badge blue">
+                  <Pencil size={16} />
+                </span>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 15 }}>Edit Employee</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Update details for @{editEmp.username}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="toast-close"
+                onClick={() => setEditEmp(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ padding: 20 }}>
+              <div className="form-group">
+                <label>Full Name</label>
+                <div className="input-with-icon">
+                  <User size={15} className="input-leading-icon" />
+                  <input
+                    className="input"
+                    autoFocus
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Username</label>
+                <div className="input-with-icon">
+                  <AtSign size={15} className="input-leading-icon" />
+                  <input
+                    className="input"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Designation (Optional)</label>
+                <div className="input-with-icon">
+                  <Briefcase size={15} className="input-leading-icon" />
+                  <input
+                    className="input"
+                    value={designation}
+                    onChange={(e) => setDesignation(e.target.value)}
+                    placeholder="e.g. 3D, UI/UX, Developer"
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>New Password (leave blank to keep current)</label>
+                <PasswordInput
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter new password"
+                />
+              </div>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  fontSize: 13,
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  marginBottom: 4,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={renameFolder}
+                  onChange={(e) => setRenameFolder(e.target.checked)}
+                  style={{ width: 15, height: 15, accentColor: 'var(--accent)' }}
+                />
+                Also rename workspace folder in Drive
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 20 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setEditEmp(null)}
+                >
+                  Cancel
+                </button>
+                <button className="btn btn-primary" type="submit" disabled={savingEdit}>
+                  {savingEdit ? <Loader2 size={15} className="spin" /> : <Check size={15} />}
+                  {savingEdit ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </div>
