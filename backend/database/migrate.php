@@ -75,6 +75,8 @@ foreach ($queries as $sql) {
 $alterQueries = [
     "ALTER TABLE `folders` ADD COLUMN IF NOT EXISTS `gdrive_id` VARCHAR(128) DEFAULT NULL",
     "ALTER TABLE `files` ADD COLUMN IF NOT EXISTS `gdrive_id` VARCHAR(128) DEFAULT NULL",
+    "ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `designation` VARCHAR(100) DEFAULT NULL",
+    "ALTER TABLE `folders` ADD COLUMN IF NOT EXISTS `visible_to_all` TINYINT(1) NOT NULL DEFAULT 0",
 ];
 foreach ($alterQueries as $sql) {
     try {

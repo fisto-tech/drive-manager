@@ -13,9 +13,12 @@ $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 
 if ($method === 'GET' && $action === 'roots') {
+    $token = getValidGoogleAccessToken($pdo);
+    $quota = $token ? gdriveGetStorageQuota($token) : null;
+
     if ($user['role'] === 'superadmin') {
         $stmt = $pdo->query(
-            "SELECT f.id, f.name, f.owner_id, f.disk_path, u.name AS owner_name, u.username AS owner_username
+            "SELECT f.id, f.name, f.owner_id, f.disk_path, f.gdrive_id, f.created_at, u.name AS owner_name, u.username AS owner_username
              FROM folders f
              JOIN users u ON u.id = f.owner_id
              WHERE f.parent_id IS NULL
@@ -24,12 +27,13 @@ if ($method === 'GET' && $action === 'roots') {
         jsonResponse([
             'my_drive' => null,
             'shared_folders' => $stmt->fetchAll(),
+            'storage_quota' => $quota,
         ]);
     }
 
     // Employee's own root folder
     $ownStmt = $pdo->prepare(
-        'SELECT id, name, owner_id, disk_path FROM folders WHERE owner_id = ? AND parent_id IS NULL LIMIT 1'
+        'SELECT id, name, owner_id, disk_path, gdrive_id, created_at FROM folders WHERE owner_id = ? AND parent_id IS NULL LIMIT 1'
     );
     $ownStmt->execute([$user['id']]);
     $myDrive = $ownStmt->fetch() ?: null;
@@ -40,7 +44,7 @@ if ($method === 'GET' && $action === 'roots') {
 
     // 1. 'all' access grants -> show target owner's root folder
     $allStmt = $pdo->prepare(
-        "SELECT f.id, f.name, f.owner_id, f.disk_path, u.name AS owner_name, u.username AS owner_username
+        "SELECT f.id, f.name, f.owner_id, f.disk_path, f.gdrive_id, f.created_at, u.name AS owner_name, u.username AS owner_username
          FROM folder_permissions fp
          JOIN folders f ON f.owner_id = fp.target_owner_id AND f.parent_id IS NULL
          JOIN users u ON u.id = f.owner_id
@@ -54,7 +58,7 @@ if ($method === 'GET' && $action === 'roots') {
 
     // 2. 'specific' access grants -> show the specific folder
     $specStmt = $pdo->prepare(
-        "SELECT f.id, f.name, f.owner_id, f.disk_path, u.name AS owner_name, u.username AS owner_username
+        "SELECT f.id, f.name, f.owner_id, f.disk_path, f.gdrive_id, f.created_at, u.name AS owner_name, u.username AS owner_username
          FROM folder_permissions fp
          JOIN folders f ON f.id = fp.folder_id
          JOIN users u ON u.id = f.owner_id
@@ -71,6 +75,7 @@ if ($method === 'GET' && $action === 'roots') {
     jsonResponse([
         'my_drive' => $myDrive,
         'shared_folders' => $shared,
+        'storage_quota' => $quota,
     ]);
 }
 
@@ -108,8 +113,12 @@ if ($method === 'GET' && $action === 'list') {
                         'owner_id' => (int)$folder['owner_id'],
                         'disk_path' => $subPath,
                         'gdrive_id' => $item['id'],
+                        'created_at' => $item['createdTime'] ?? null,
                     ];
                 }
+                $row['modified_at'] = $item['modifiedTime'] ?? ($row['created_at'] ?? null);
+                $row['created_at'] = $item['createdTime'] ?? ($row['created_at'] ?? null);
+                $row['web_view_link'] = $item['webViewLink'] ?? ("https://drive.google.com/drive/folders/" . $item['id']);
                 $subfolders[] = $row;
             } else {
                 $filesList[] = [
@@ -121,6 +130,9 @@ if ($method === 'GET' && $action === 'list') {
                     'size' => (int)($item['size'] ?? 0),
                     'mime_type' => $item['mimeType'] ?? 'application/octet-stream',
                     'created_at' => $item['createdTime'] ?? null,
+                    'modified_at' => $item['modifiedTime'] ?? ($item['createdTime'] ?? null),
+                    'web_view_link' => $item['webViewLink'] ?? ("https://drive.google.com/file/d/" . $item['id'] . "/view"),
+                    'thumbnail_link' => $item['thumbnailLink'] ?? null,
                 ];
             }
         }

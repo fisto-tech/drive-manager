@@ -11,6 +11,30 @@ $pdo = getDb();
 $method = $_SERVER['REQUEST_METHOD'];
 
 if ($method === 'GET') {
+    $folderAccessId = isset($_GET['folder_access_id']) ? (int)$_GET['folder_access_id'] : 0;
+    if ($folderAccessId > 0) {
+        $fStmt = $pdo->prepare('SELECT id, name, owner_id, visible_to_all FROM folders WHERE id = ? LIMIT 1');
+        $fStmt->execute([$folderAccessId]);
+        $folder = $fStmt->fetch();
+        if (!$folder) {
+            jsonResponse(['error' => 'Folder not found.'], 404);
+        }
+        $pStmt = $pdo->prepare(
+            "SELECT fp.id, fp.target_owner_id, fp.folder_id, fp.granted_to_user_id, fp.access_type,
+                    recv_u.name AS granted_to_name, recv_u.username AS granted_to_username, recv_u.designation AS granted_to_designation
+             FROM folder_permissions fp
+             JOIN users recv_u ON recv_u.id = fp.granted_to_user_id
+             WHERE fp.folder_id = ? OR (fp.target_owner_id = ? AND fp.access_type = 'all')
+             ORDER BY fp.created_at DESC"
+        );
+        $pStmt->execute([$folderAccessId, $folder['owner_id']]);
+        jsonResponse([
+            'folder' => $folder,
+            'visible_to_all' => (bool)$folder['visible_to_all'],
+            'permissions' => $pStmt->fetchAll(),
+        ]);
+    }
+
     $targetOwnerId = isset($_GET['owner_id']) ? (int)$_GET['owner_id'] : 0;
     if ($targetOwnerId > 0) {
         // Return all folders belonging to this owner for the dropdown
@@ -35,6 +59,17 @@ if ($method === 'GET') {
 
 if ($method === 'POST') {
     $input = getJsonInput();
+    if (($input['action'] ?? '') === 'toggle_visible') {
+        $fId = (int)($input['folder_id'] ?? 0);
+        $visible = !empty($input['visible_to_all']) ? 1 : 0;
+        if ($fId <= 0) {
+            jsonResponse(['error' => 'folder_id is required.'], 400);
+        }
+        $uStmt = $pdo->prepare('UPDATE folders SET visible_to_all = ? WHERE id = ?');
+        $uStmt->execute([$visible, $fId]);
+        jsonResponse(['visible_to_all' => (bool)$visible]);
+    }
+
     $targetOwnerId = (int)($input['target_owner_id'] ?? 0);
     $grantedToUserId = (int)($input['granted_to_user_id'] ?? 0);
     $accessType = ($input['access_type'] ?? 'specific') === 'all' ? 'all' : 'specific';

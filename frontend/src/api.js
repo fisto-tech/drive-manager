@@ -43,6 +43,18 @@ export const api = {
 
   // Permissions (Superadmin)
   getPermissions: () => request('/permissions.php'),
+  getFolderAccess: (folderId) =>
+    request(`/permissions.php?folder_access_id=${folderId}`),
+  toggleFolderVisibility: (folderId, visibleToAll) =>
+    request('/permissions.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'toggle_visible',
+        folder_id: folderId,
+        visible_to_all: visibleToAll,
+      }),
+    }),
   getOwnerFolders: (ownerId) =>
     request(`/permissions.php?owner_id=${ownerId}`),
   grantPermission: (payload) =>

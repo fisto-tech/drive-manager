@@ -1,33 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Box,
   CheckCircle2,
-  ChevronLeft,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clipboard,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   File as FileIcon,
   FileArchive,
   FileImage,
   FileText,
-  Folder,
   FolderInput,
   FolderPlus,
-  HardDrive,
   Info,
   LayoutGrid,
   Link2,
   List,
   Loader2,
+  Lock,
   LogOut,
+  Menu,
   MoreVertical,
   Pencil,
+  Plus,
   RefreshCw,
   Scissors,
   Search,
+  Share2,
   Shield,
   Trash2,
   Upload,
@@ -35,6 +40,29 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api';
+import FilePreviewModal from './FilePreviewModal';
+import { EmployeesView, PermissionsView } from './AdminViews';
+
+function DriveLogo({ size = 22 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 87.3 78" aria-hidden="true">
+      <path d="M6.6 66.85l3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5z" fill="#0066da" />
+      <path d="M43.65 25L29.9 1.2C28.55 2 27.4 3.1 26.6 4.5L1.2 48.5C.4 49.9 0 51.45 0 53h27.5z" fill="#00ac47" />
+      <path d="M73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l5.85 11.5z" fill="#ea4335" />
+      <path d="M43.65 25L57.4 1.2C56.05.4 54.5 0 52.9 0H34.4c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d" />
+      <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc" />
+      <path d="M73.4 26.5l-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00" />
+    </svg>
+  );
+}
+
+function YellowFolderIcon({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="#f4c44e" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+    </svg>
+  );
+}
 
 async function extractDroppedFiles(dataTransfer) {
   const items = Array.from(dataTransfer.items || []);
@@ -77,23 +105,33 @@ async function extractDroppedFiles(dataTransfer) {
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '0 B';
   const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
-function getFileIcon(mimeType = '', name = '') {
+function formatDate(dateStr) {
+  if (!dateStr) return 'â€”';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return 'â€”';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function getFileIcon(mimeType = '', name = '', size = 18) {
   const lower = name.toLowerCase();
   if (mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/.test(lower)) {
-    return <FileImage size={18} color="#4285F4" />;
+    return <FileImage size={size} color="#4285F4" style={{ flexShrink: 0 }} />;
   }
   if (mimeType === 'application/pdf' || lower.endsWith('.pdf')) {
-    return <FileText size={18} color="#EA4335" />;
+    return <FileText size={size} color="#EA4335" style={{ flexShrink: 0 }} />;
   }
   if (mimeType.includes('zip') || /\.(zip|rar|7z|tar|gz)$/.test(lower)) {
-    return <FileArchive size={18} color="#F59E0B" />;
+    return <FileArchive size={size} color="#F59E0B" style={{ flexShrink: 0 }} />;
   }
-  return <FileIcon size={18} color="#5F6368" />;
+  if (/\.(glb|gltf|obj|stl|fbx)$/.test(lower)) {
+    return <Box size={size} color="#8b5cf6" style={{ flexShrink: 0 }} />;
+  }
+  return <FileIcon size={size} color="#64748b" style={{ flexShrink: 0 }} />;
 }
 
 export default function App() {
@@ -105,6 +143,7 @@ export default function App() {
   // Drive state
   const [myDrive, setMyDrive] = useState(null);
   const [sharedFolders, setSharedFolders] = useState([]);
+  const [storageQuota, setStorageQuota] = useState(null);
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
   const [subfolders, setSubfolders] = useState([]);
@@ -113,31 +152,32 @@ export default function App() {
   const [folderLoading, setFolderLoading] = useState(false);
   const [rootsLoading, setRootsLoading] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
-  const [deletingKey, setDeletingKey] = useState(null);
-  const [gdriveLoading, setGdriveLoading] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
   const [uploads, setUploads] = useState([]);
-  const [viewMode, setViewMode] = useState('grid'); // 'list' | 'grid'
+  const [uploadCollapsed, setUploadCollapsed] = useState(false);
+  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'folders' | 'images' | 'pdfs' | 'archives' | 'other'
-  const [sortBy, setSortBy] = useState('name'); // 'name' | 'size'
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Panels / Modals
   const [previewFile, setPreviewFile] = useState(null);
-  const [detailsFile, setDetailsFile] = useState(null);
+  const [detailsItem, setDetailsItem] = useState(null); // { type: 'folder'|'file', ...item }
+  const [manageAccessFolder, setManageAccessFolder] = useState(null);
   const [moveTarget, setMoveTarget] = useState(null);
   const [selectedKey, setSelectedKey] = useState(null);
-  const [selectedItems, setSelectedItems] = useState([]); // [{ type, id, name }]
-  const [clipboard, setClipboard] = useState(null); // { mode: 'copy' | 'cut', items: [...] }
-  const [contextMenu, setContextMenu] = useState(null); // { x, y, bg?: true, type?, item? }
-  const [openMenuKey, setOpenMenuKey] = useState(null);
+  const [clipboard, setClipboard] = useState(null); // { mode: 'copy' | 'cut', item: { type, id, name, oldParentGdriveId } }
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, type, item, isRoot? }
   const [dialog, setDialog] = useState(null);
   const folderCacheRef = useRef({});
 
   // Admin state
   const [employees, setEmployees] = useState([]);
   const [permissions, setPermissions] = useState([]);
-  const [gdriveConnected, setGdriveConnected] = useState(false);
 
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
+  const uploadTargetFolderRef = useRef(null);
 
   useEffect(() => {
     api
@@ -151,25 +191,20 @@ export default function App() {
       .finally(() => setAuthLoading(false));
   }, []);
 
+  function notify(type, message) {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }
+
   useEffect(() => {
     if (!user) return;
     loadRoots();
     if (user.role === 'superadmin') {
       loadEmployees();
       loadPermissions();
-      api
-        .getGoogleStatus()
-        .then((res) => setGdriveConnected(Boolean(res.connected)))
-        .catch(() => {});
-    }
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('gdrive') === 'connected') {
-      notify('success', 'Google Drive linked successfully.');
-      window.history.replaceState({}, '', '/');
-    } else if (params.get('gdrive') === 'error') {
-      const msg = params.get('msg');
-      notify('error', msg ? `Failed to link Google Drive: ${msg}` : 'Failed to link Google Drive.');
-      window.history.replaceState({}, '', '/');
     }
   }, [user]);
 
@@ -180,12 +215,12 @@ export default function App() {
   }, [currentFolderId]);
 
   useEffect(() => {
-    const closeMenu = () => {
-      setOpenMenuKey(null);
+    const closeAll = () => {
       setContextMenu(null);
+      setNewMenuOpen(false);
     };
-    window.addEventListener('click', closeMenu);
-    return () => window.removeEventListener('click', closeMenu);
+    window.addEventListener('click', closeAll);
+    return () => window.removeEventListener('click', closeAll);
   }, []);
 
   useEffect(() => {
@@ -199,28 +234,19 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [uploads]);
 
-  function notify(type, text) {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, type, text }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
-  }
-
-  function dismissToast(id) {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }
-
   async function loadRoots() {
     setRootsLoading(true);
     try {
       const res = await api.getRoots();
       setMyDrive(res.my_drive);
       setSharedFolders(res.shared_folders || []);
+      if (res.storage_quota) {
+        setStorageQuota(res.storage_quota);
+      }
       if (res.my_drive) {
-        setCurrentFolderId(res.my_drive.id);
+        setCurrentFolderId((prev) => prev || res.my_drive.id);
       } else if (res.shared_folders?.length > 0) {
-        setCurrentFolderId(res.shared_folders[0].id);
+        setCurrentFolderId((prev) => prev || res.shared_folders[0].id);
       } else {
         setCurrentFolderId(null);
       }
@@ -237,7 +263,10 @@ export default function App() {
       setBreadcrumbs(cached.breadcrumbs || []);
       setSubfolders(cached.folders || []);
       setFiles(cached.files || []);
+      setFolderLoading(true);
     } else {
+      setSubfolders([]);
+      setFiles([]);
       setFolderLoading(true);
     }
     try {
@@ -271,15 +300,25 @@ export default function App() {
     }
   }
 
-  async function handleLogout() {
-    await api.logout();
-    setUser(null);
-    setCurrentFolderId(null);
-    setTab('drive');
+  function handleLogout() {
+    setDialog({
+      mode: 'confirm',
+      title: 'Sign Out',
+      message: 'Are you sure you want to sign out of your Drive workspace?',
+      confirmLabel: 'Sign out',
+      danger: true,
+      onConfirm: async () => {
+        await api.logout();
+        setUser(null);
+        setCurrentFolderId(null);
+        setDetailsItem(null);
+        setTab('drive');
+      },
+    });
   }
 
-  function handleCreateFolder() {
-    if (!currentFolderId || creatingFolder) return;
+  function handleCreateFolder(targetParentId = currentFolderId) {
+    if (!targetParentId || creatingFolder) return;
     setDialog({
       mode: 'prompt',
       title: 'New Folder',
@@ -290,7 +329,7 @@ export default function App() {
         if (!name.trim()) return;
         setCreatingFolder(true);
         try {
-          await api.createFolder(currentFolderId, name.trim());
+          await api.createFolder(targetParentId, name.trim());
           loadFolder(currentFolderId, true);
           notify('success', 'Folder created.');
         } catch (err) {
@@ -302,8 +341,9 @@ export default function App() {
     });
   }
 
-  async function handleUpload(fileList) {
-    if (!currentFolderId || !fileList || fileList.length === 0) return;
+  async function handleUpload(fileList, targetFolderId = currentFolderId) {
+    const destId = targetFolderId || currentFolderId;
+    if (!destId || !fileList || fileList.length === 0) return;
     const items = Array.from(fileList);
 
     const entries = items.map((file, idx) => ({
@@ -325,7 +365,7 @@ export default function App() {
       entries.map(async (entry) => {
         try {
           await api.uploadFiles(
-            currentFolderId,
+            destId,
             [entry.file],
             (pct) => {
               setUploads((prev) =>
@@ -356,7 +396,7 @@ export default function App() {
     );
 
     if (successCount > 0) {
-      loadFolder(currentFolderId);
+      loadFolder(currentFolderId, true);
       notify('success', `Uploaded ${successCount} file(s).`);
     }
   }
@@ -369,15 +409,13 @@ export default function App() {
       confirmLabel: 'Delete',
       danger: true,
       onConfirm: async () => {
-        setDeletingKey(`f-${fileId}`);
         try {
           await api.deleteFile(fileId);
+          if (detailsItem?.id === fileId) setDetailsItem(null);
           loadFolder(currentFolderId, true);
           notify('success', 'File deleted.');
         } catch (err) {
           notify('error', err.message);
-        } finally {
-          setDeletingKey(null);
         }
       },
     });
@@ -391,22 +429,27 @@ export default function App() {
       confirmLabel: 'Delete',
       danger: true,
       onConfirm: async () => {
-        setDeletingKey(`d-${folderId}`);
         try {
           await api.deleteFolder(folderId);
-          loadFolder(currentFolderId, true);
+          if (detailsItem?.id === folderId) setDetailsItem(null);
+          if (currentFolderId === folderId) {
+            loadRoots();
+          } else {
+            loadFolder(currentFolderId, true);
+          }
           notify('success', 'Folder deleted.');
         } catch (err) {
           notify('error', err.message);
-        } finally {
-          setDeletingKey(null);
         }
       },
     });
   }
 
-  function handleCopyLink(file) {
-    const url = api.getDownloadUrl(file.id, file.name);
+  function handleCopyLink(item, type) {
+    const url =
+      type === 'folder'
+        ? item.web_view_link || (item.gdrive_id ? `https://drive.google.com/drive/folders/${item.gdrive_id}` : window.location.href)
+        : item.web_view_link || api.getDownloadUrl(item.id, item.name);
     navigator.clipboard
       .writeText(url)
       .then(() => notify('success', 'Link copied to clipboard.'))
@@ -425,6 +468,7 @@ export default function App() {
         try {
           await api.renameItem(type, id, newName.trim());
           loadFolder(currentFolderId, true);
+          loadRoots();
           notify('success', 'Renamed successfully.');
         } catch (err) {
           notify('error', err.message);
@@ -433,984 +477,1604 @@ export default function App() {
     });
   }
 
+  async function handlePaste(targetFolderId = currentFolderId) {
+    if (!clipboard || !targetFolderId) return;
+    const { mode, item } = clipboard;
+    setActionLoading(true);
+    try {
+      if (mode === 'cut') {
+        await api.moveItem(item.type, item.id, targetFolderId, item.oldParentGdriveId || null);
+        setClipboard(null);
+        notify('success', `Moved "${item.name}".`);
+      } else if (mode === 'copy' && item.type === 'file') {
+        await api.copyItem(item.id, targetFolderId);
+        notify('success', `Copied "${item.name}".`);
+      }
+      loadFolder(currentFolderId, true);
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  function openCtxMenu(e, payload) {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 220;
+    const menuH = 340;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 12);
+    setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), ...payload });
+  }
+
   if (authLoading) {
-    return <div className="login-page">Loading...</div>;
+    return (
+      <div className="drive-shell" aria-busy="true" aria-label="Loading application">
+        <nav className="top-nav">
+          <div className="top-nav-tabs">
+            <div className="skeleton" style={{ width: 96, height: 16 }} />
+          </div>
+          <div className="top-nav-user">
+            <div className="skeleton" style={{ width: 120, height: 26, borderRadius: 999 }} />
+            <div className="skeleton" style={{ width: 76, height: 28, borderRadius: 7 }} />
+          </div>
+        </nav>
+        <header className="drive-header">
+          <div className="drive-brand">
+            <DriveLogo size={22} />
+            <span>Drive storage</span>
+          </div>
+          <div className="drive-header-actions">
+            <div className="skeleton" style={{ width: 280, height: 36, borderRadius: 8 }} />
+            <div className="skeleton" style={{ width: 68, height: 34, borderRadius: 8 }} />
+            <div className="skeleton" style={{ width: 34, height: 34, borderRadius: 999 }} />
+          </div>
+        </header>
+        <div className="drive-body">
+          <aside className="drive-sidebar">
+            <div className="sidebar-top-row">
+              <span className="sidebar-label">FOLDERS</span>
+            </div>
+            <div className="sidebar-folder-list">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="skeleton-sidebar-row">
+                  <div className="skeleton" style={{ width: 18, height: 18, borderRadius: 4, flexShrink: 0 }} />
+                  <div className="skeleton" style={{ width: `${60 + (i % 3) * 12}%`, height: 14 }} />
+                </div>
+              ))}
+            </div>
+            <div className="sidebar-bottom">
+              <div className="storage-box">
+                <div className="storage-row">
+                  <div className="skeleton" style={{ width: 80, height: 12 }} />
+                  <div className="skeleton" style={{ width: 45, height: 11 }} />
+                </div>
+                <div className="skeleton" style={{ width: '100%', height: 5, borderRadius: 999 }} />
+                <div className="skeleton" style={{ width: 110, height: 11 }} />
+              </div>
+              <div className="skeleton" style={{ width: '100%', height: 36, borderRadius: 8 }} />
+            </div>
+          </aside>
+          <main className="drive-main">
+            <div className="drive-subheader">
+              <div className="skeleton" style={{ width: 140, height: 16 }} />
+              <div className="skeleton" style={{ width: 55, height: 14 }} />
+            </div>
+            <div className="drive-content-scroll">
+              <div className="drive-grid">
+                {Array.from({ length: 10 }).map((_, i) => (
+                  <div key={i} className="skeleton-card">
+                    <div className="skeleton skeleton-card-preview" />
+                    <div className="skeleton-card-footer">
+                      <div className="skeleton" style={{ width: 16, height: 16, borderRadius: 4, flexShrink: 0 }} />
+                      <div className="skeleton" style={{ width: `${55 + (i % 4) * 10}%`, height: 13 }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    );
   }
 
   if (!user) {
-    return <LoginView onSuccess={(u) => setUser(u)} />;
+    return (
+      <LoginView
+        onSuccess={(loggedUser) => {
+          setUser(loggedUser);
+        }}
+      />
+    );
   }
 
+  const rootFolders = [
+    ...(myDrive ? [{ ...myDrive, isMine: true }] : []),
+    ...sharedFolders.map((f) => ({ ...f, isMine: false })),
+  ];
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredFolders = subfolders.filter((f) =>
+    q ? f.name.toLowerCase().includes(q) : true
+  );
+  const filteredFiles = files.filter((f) =>
+    q ? f.name.toLowerCase().includes(q) : true
+  );
+  const totalVisibleItems = filteredFolders.length + filteredFiles.length;
+  const currentTotalBytes = files.reduce((acc, f) => acc + (Number(f.size) || 0), 0);
+
+  const quotaUsed = Number(storageQuota?.usage || 0);
+  const quotaLimit = Number(storageQuota?.limit || 0);
+  const quotaPct = quotaLimit > 0 ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100)) : 0;
+
+  const isSuperadmin = user.role === 'superadmin';
+
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <HardDrive size={20} color="#2563eb" />
-          <span>FistoDrive</span>
-        </div>
+    <div className="drive-shell">
+      {/* Hidden file/folder inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          handleUpload(e.target.files, uploadTargetFolderRef.current || currentFolderId);
+          uploadTargetFolderRef.current = null;
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        webkitdirectory=""
+        directory=""
+        multiple
+        hidden
+        onChange={(e) => {
+          handleUpload(e.target.files, uploadTargetFolderRef.current || currentFolderId);
+          uploadTargetFolderRef.current = null;
+          e.target.value = '';
+        }}
+      />
 
-        <div className="nav-section-label">Storage</div>
-        {myDrive && (
+      {/* Top Navigation Bar */}
+      <nav className="top-nav">
+        <div className="top-nav-tabs">
           <button
-            className={`nav-item ${tab === 'drive' && currentFolderId === myDrive.id ? 'active' : ''}`}
-            onClick={() => {
-              setTab('drive');
-              setCurrentFolderId(myDrive.id);
-            }}
+            className={`top-nav-tab ${tab === 'drive' ? 'active' : ''}`}
+            onClick={() => setTab('drive')}
           >
-            <Folder size={16} />
-            <span>My Drive</span>
+            Drive Manager
           </button>
-        )}
-
-        {sharedFolders.length > 0 && (
-          <>
-            <div className="nav-section-label">
-              {user.role === 'superadmin' ? 'Employee Drives' : 'Shared with Me'}
-            </div>
-            {sharedFolders.map((f) => (
+          {isSuperadmin && (
+            <>
               <button
-                key={f.id}
-                className={`nav-item ${tab === 'drive' && currentFolderId === f.id ? 'active' : ''}`}
-                onClick={() => {
-                  setTab('drive');
-                  setCurrentFolderId(f.id);
-                }}
-                title={`${f.owner_name || f.name} (${f.name})`}
+                className={`top-nav-tab ${tab === 'employees' ? 'active' : ''}`}
+                onClick={() => setTab('employees')}
               >
-                <Folder size={16} color="#F9A825" fill="#FFC107" />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {f.owner_name || f.name}
-                </span>
+                <Users size={14} />
+                Employees
               </button>
-            ))}
-          </>
-        )}
-
-        {user.role === 'superadmin' && (
-          <>
-            <div className="nav-section-label">Administration</div>
-            <button
-              className={`nav-item ${tab === 'employees' ? 'active' : ''}`}
-              onClick={() => setTab('employees')}
-            >
-              <Users size={16} />
-              <span>Employees</span>
-            </button>
-            <button
-              className={`nav-item ${tab === 'permissions' ? 'active' : ''}`}
-              onClick={() => setTab('permissions')}
-            >
-              <Shield size={16} />
-              <span>Access Control</span>
-            </button>
-            <div className="nav-section-label">Google Drive</div>
-            {gdriveConnected ? (
               <button
-                className="nav-item"
-                disabled={gdriveLoading}
-                onClick={async () => {
-                  setGdriveLoading(true);
-                  try {
-                    await api.disconnectGoogle();
-                    setGdriveConnected(false);
-                    notify('success', 'Google Drive disconnected.');
-                  } catch (err) {
-                    notify('error', err.message);
-                  } finally {
-                    setGdriveLoading(false);
-                  }
-                }}
+                className={`top-nav-tab ${tab === 'permissions' ? 'active' : ''}`}
+                onClick={() => setTab('permissions')}
               >
-                {gdriveLoading ? <Loader2 size={16} className="spin" /> : <HardDrive size={16} color="#16a34a" />}
-                <span>{gdriveLoading ? 'Disconnecting...' : 'Linked (Disconnect)'}</span>
+                <Shield size={14} />
+                Access Control
               </button>
-            ) : (
-              <button
-                className="nav-item"
-                disabled={gdriveLoading}
-                onClick={async () => {
-                  setGdriveLoading(true);
-                  try {
-                    const res = await api.getGoogleConnectUrl();
-                    window.location.href = res.url;
-                  } catch (err) {
-                    notify('error', err.message);
-                    setGdriveLoading(false);
-                  }
-                }}
-              >
-                {gdriveLoading ? <Loader2 size={16} className="spin" /> : <HardDrive size={16} />}
-                <span>{gdriveLoading ? 'Redirecting...' : 'Link Google Drive'}</span>
-              </button>
-            )}
-          </>
-        )}
+            </>
+          )}
+        </div>
 
-        <div className="sidebar-footer">
-          <div className="user-badge">
-            <div className="user-badge-name">{user.name}</div>
-            <div className="user-badge-role">
-              @{user.username} · {user.role}
-            </div>
-          </div>
-          <button className="nav-item" onClick={handleLogout}>
-            <LogOut size={16} />
-            <span>Sign out</span>
+        <div className="top-nav-user">
+          <span className="user-pill">
+            {user.name} Â· @{user.username}
+          </span>
+          <button className="signout-btn" onClick={handleLogout}>
+            <LogOut size={13} />
+            Sign out
           </button>
         </div>
-      </aside>
+      </nav>
 
-      <main className="main-content">
-        <div className="toast-container" aria-live="polite">
-          {toasts.map((t) => (
-            <div key={t.id} className={`toast ${t.type === 'error' ? 'toast-error' : 'toast-success'}`}>
-              <span>{t.text}</span>
+      {/* Toast Container */}
+      <div className="toast-container" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast toast-${t.type}`}>
+            {t.type === 'success' ? (
+              <CheckCircle2 size={16} color="#16a34a" />
+            ) : (
+              <AlertCircle size={16} color="#dc2626" />
+            )}
+            <span>{t.message}</span>
+            <button
+              className="toast-close"
+              onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {tab === 'drive' && (
+        <>
+          {/* Drive Storage Header */}
+          <header className="drive-header">
+            <div className="drive-brand">
               <button
                 type="button"
-                className="toast-close"
-                onClick={() => dismissToast(t.id)}
-                aria-label="Close notification"
+                className="mobile-menu-btn"
+                onClick={() => setMobileSidebarOpen((v) => !v)}
+                aria-label="Toggle folders sidebar"
               >
-                <X size={14} />
+                <Menu size={19} />
               </button>
+              <DriveLogo size={22} />
+              <span>Drive storage</span>
             </div>
-          ))}
-        </div>
 
-        {tab === 'drive' && (
-          <div>
-            <div className="page-header">
-              <h2 className="page-title">Drive Explorer</h2>
+            <div className="drive-header-actions">
+              <div className="drive-search">
+                <Search size={15} />
+                <input
+                  type="text"
+                  placeholder="Search in current folder..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button
+                    className="drive-search-clear"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div className="view-segmented" role="group" aria-label="View mode">
+                <button
+                  className={`view-seg-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                  onClick={() => setViewMode('grid')}
+                  title="Grid view"
+                >
+                  <LayoutGrid size={16} />
+                </button>
+                <button
+                  className={`view-seg-btn ${viewMode === 'list' ? 'active' : ''}`}
+                  onClick={() => setViewMode('list')}
+                  title="List view"
+                >
+                  <List size={16} />
+                </button>
+              </div>
+
               {currentFolderId && (
-                <div className="toolbar">
+                <div className="new-btn-wrap" onClick={(e) => e.stopPropagation()}>
                   <button
-                    className="btn btn-secondary"
-                    onClick={() => loadFolder(currentFolderId, true)}
-                    disabled={folderLoading}
-                    title="Refresh"
+                    className="new-pill-btn"
+                    onClick={() => setNewMenuOpen((prev) => !prev)}
                   >
-                    <RefreshCw size={15} className={folderLoading ? 'spin' : ''} />
-                    Refresh
+                    <Plus size={15} />
+                    New
                   </button>
-                  <button className="btn btn-secondary" onClick={handleCreateFolder} disabled={creatingFolder}>
-                    {creatingFolder ? <Loader2 size={15} className="spin" /> : <FolderPlus size={15} />}
-                    {creatingFolder ? 'Creating...' : 'New Folder'}
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={() => folderInputRef.current?.click()}
-                  >
-                    <Upload size={15} /> Upload Folder
-                  </button>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Upload size={15} /> Upload Files
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                      handleUpload(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
-                  <input
-                    ref={folderInputRef}
-                    type="file"
-                    webkitdirectory=""
-                    directory=""
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                      handleUpload(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
+                  {newMenuOpen && (
+                    <div className="dropdown-menu">
+                      <button
+                        className="ctx-item"
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          uploadTargetFolderRef.current = currentFolderId;
+                          fileInputRef.current?.click();
+                        }}
+                      >
+                        <Upload size={15} /> Upload file
+                      </button>
+                      <button
+                        className="ctx-item"
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          uploadTargetFolderRef.current = currentFolderId;
+                          folderInputRef.current?.click();
+                        }}
+                      >
+                        <FolderInput size={15} /> Upload folder
+                      </button>
+                      <div className="ctx-divider" />
+                      <button
+                        className="ctx-item"
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          handleCreateFolder(currentFolderId);
+                        }}
+                      >
+                        <FolderPlus size={15} /> Create folder
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
+
+              <button
+                className="icon-circle-btn"
+                title="Refresh"
+                onClick={() => {
+                  loadRoots();
+                  if (currentFolderId) loadFolder(currentFolderId, true);
+                }}
+              >
+                <RefreshCw size={16} className={folderLoading || rootsLoading ? 'spin' : ''} />
+              </button>
             </div>
+          </header>
 
-            {breadcrumbs.length > 0 && (
-              <div className="breadcrumbs">
-                {breadcrumbs.map((b, idx) => (
-                  <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    {idx > 0 && <ChevronRight size={14} />}
-                    <button
-                      className={`crumb-btn ${idx === breadcrumbs.length - 1 ? 'current' : ''}`}
-                      onClick={() => setCurrentFolderId(b.id)}
-                    >
-                      {b.name}
-                    </button>
-                  </span>
-                ))}
-              </div>
+          {/* Drive Body */}
+          <div className="drive-body">
+            {mobileSidebarOpen && (
+              <div
+                className="mobile-sidebar-backdrop"
+                onClick={() => setMobileSidebarOpen(false)}
+              />
             )}
+            {/* Left Sidebar */}
+            <aside className={`drive-sidebar ${mobileSidebarOpen ? 'open' : ''}`}>
+              <div className="sidebar-top-row">
+                <span className="sidebar-label">FOLDERS</span>
+                {!isSuperadmin && (
+                  <span className="sidebar-lock-legend" title="Restricted folders">
+                    <Lock size={11} /> = No access
+                  </span>
+                )}
+              </div>
 
-            {currentFolderId ? (
-              <>
-                <div
-                  className={`dropzone ${dragging ? 'dragging' : ''}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragging(true);
-                  }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={async (e) => {
-                    e.preventDefault();
-                    setDragging(false);
-                    const dropped = await extractDroppedFiles(e.dataTransfer);
-                    handleUpload(dropped);
-                  }}
-                >
-                  Drag and drop files here (documents, images, .zip, or any file)
-                </div>
-
-                <div className="filter-bar">
-                  <div className="filter-left">
-                    <div className="search-wrap">
-                      <Search size={15} className="search-icon" />
-                      <input
-                        className="input"
-                        placeholder="Search files and folders..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                      />
+              <div className="sidebar-folder-list">
+                {rootsLoading && rootFolders.length === 0 ? (
+                  Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="skeleton-sidebar-row">
+                      <div className="skeleton" style={{ width: 18, height: 18, borderRadius: 4, flexShrink: 0 }} />
+                      <div className="skeleton" style={{ width: `${58 + (i % 3) * 14}%`, height: 14 }} />
                     </div>
-                    <select
-                      className="input"
-                      style={{ width: 'auto', minWidth: 130 }}
-                      value={typeFilter}
-                      onChange={(e) => setTypeFilter(e.target.value)}
-                    >
-                      <option value="all">All Types</option>
-                      <option value="folders">Folders</option>
-                      <option value="images">Images</option>
-                      <option value="pdfs">PDFs</option>
-                      <option value="archives">Archives (.zip)</option>
-                      <option value="other">Other Files</option>
-                    </select>
-                    <select
-                      className="input"
-                      style={{ width: 'auto', minWidth: 120 }}
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value)}
-                    >
-                      <option value="name">Sort: Name</option>
-                      <option value="size">Sort: Size</option>
-                    </select>
+                  ))
+                ) : rootFolders.length === 0 ? (
+                  <div style={{ padding: 16, fontSize: 12, color: '#64748b' }}>
+                    No folders available.
                   </div>
-                  <div className="view-toggle">
-                    <button
-                      type="button"
-                      className={`view-toggle-btn ${viewMode === 'list' ? 'active' : ''}`}
-                      onClick={() => setViewMode('list')}
-                      title="List view"
-                    >
-                      <List size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`view-toggle-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                      onClick={() => setViewMode('grid')}
-                      title="Grid view"
-                    >
-                      <LayoutGrid size={16} />
-                    </button>
-                  </div>
-                </div>
-
-                {(() => {
-                  const q = searchQuery.trim().toLowerCase();
-                  const filteredFolders = (
-                    typeFilter === 'all' || typeFilter === 'folders'
-                      ? subfolders.filter((f) => f.name.toLowerCase().includes(q))
-                      : []
-                  ).sort((a, b) => a.name.localeCompare(b.name));
-                  const filteredFiles = (
-                    typeFilter === 'folders'
-                      ? []
-                      : files.filter((file) => {
-                          if (!file.name.toLowerCase().includes(q)) return false;
-                          if (typeFilter === 'all') return true;
-                          const mime = file.mime_type || '';
-                          const lower = file.name.toLowerCase();
-                          const isImg = mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/.test(lower);
-                          const isPdf = mime === 'application/pdf' || lower.endsWith('.pdf');
-                          const isZip = mime.includes('zip') || /\.(zip|rar|7z|tar|gz)$/.test(lower);
-                          if (typeFilter === 'images') return isImg;
-                          if (typeFilter === 'pdfs') return isPdf;
-                          if (typeFilter === 'archives') return isZip;
-                          return !isImg && !isPdf && !isZip;
-                        })
-                  ).sort((a, b) =>
-                    sortBy === 'size' ? (b.size || 0) - (a.size || 0) : a.name.localeCompare(b.name)
-                  );
-
-                  if (folderLoading) {
+                ) : (
+                  rootFolders.map((rf) => {
+                    const isActive =
+                      currentFolderId === rf.id ||
+                      (breadcrumbs.length > 0 && breadcrumbs[0].id === rf.id);
                     return (
-                      <div className="card">
-                        <div className="loading-row">
-                          <Loader2 size={18} className="spin" />
-                          <span>Loading folder...</span>
+                      <div
+                        key={rf.id}
+                        className={`sidebar-folder-item ${isActive ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedKey(null);
+                          setCurrentFolderId(rf.id);
+                          setMobileSidebarOpen(false);
+                        }}
+                        onContextMenu={(e) =>
+                          openCtxMenu(e, { type: 'folder', item: rf, isRoot: true })
+                        }
+                      >
+                        <div className="sidebar-folder-left">
+                          <YellowFolderIcon size={17} />
+                          <span className="sidebar-folder-name">{rf.name}</span>
+                        </div>
+                        <div className="sidebar-folder-right">
+                          <button
+                            className="sidebar-dots-btn"
+                            title="Folder options"
+                            onClick={(e) =>
+                              openCtxMenu(e, { type: 'folder', item: rf, isRoot: true })
+                            }
+                          >
+                            <MoreVertical size={14} />
+                          </button>
                         </div>
                       </div>
                     );
-                  }
+                  })
+                )}
+              </div>
 
-                  if (viewMode === 'grid') {
-                    if (filteredFolders.length === 0 && filteredFiles.length === 0) {
+              <div className="sidebar-bottom">
+                <div className="storage-box">
+                  <div className="storage-row">
+                    <span className="storage-title">Drive Storage</span>
+                    <span className="storage-pct">
+                      {quotaLimit > 0 ? `${quotaPct}% used` : 'Connected'}
+                    </span>
+                  </div>
+                  <div className="storage-bar-track">
+                    <div
+                      className="storage-bar-fill"
+                      style={{ width: `${quotaLimit > 0 ? quotaPct : 15}%` }}
+                    />
+                  </div>
+                  <div className="storage-sub">
+                    {quotaLimit > 0
+                      ? `${formatBytes(quotaUsed)} of ${formatBytes(quotaLimit)} used`
+                      : 'Google Drive linked via token'}
+                  </div>
+                </div>
+
+                <div className="folder-stats-line">
+                  Folder: {totalVisibleItems} items (
+                  {currentTotalBytes > 0 ? formatBytes(currentTotalBytes) : 'â€”'})
+                </div>
+
+                {currentFolderId && (
+                  <button
+                    className="add-folder-btn"
+                    onClick={() => handleCreateFolder(currentFolderId)}
+                  >
+                    <FolderPlus size={15} />
+                    Add Folder
+                  </button>
+                )}
+              </div>
+            </aside>
+
+            {/* Main Content */}
+            <main className="drive-main">
+              {(folderLoading || actionLoading || creatingFolder) && (
+                <div className="top-progress-track" aria-label="Loading">
+                  <div className="top-progress-bar" />
+                </div>
+              )}
+              <div className="drive-subheader">
+                <div className="breadcrumbs">
+                  {breadcrumbs.map((b, idx) => (
+                    <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {idx > 0 && <ChevronRight size={14} color="#94a3b8" />}
+                      <button
+                        className={`crumb-btn ${idx === breadcrumbs.length - 1 ? 'current' : ''}`}
+                        onClick={() => setCurrentFolderId(b.id)}
+                      >
+                        {b.name}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                <div className="subheader-right">
+                  {(folderLoading || actionLoading || creatingFolder) && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--accent)', fontWeight: 500 }}>
+                      <Loader2 size={13} className="spin" />
+                      {creatingFolder ? 'Creating...' : actionLoading ? 'Working...' : 'Loading...'}
+                    </span>
+                  )}
+                  {clipboard && (
+                    <button
+                      className="btn btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      disabled={actionLoading}
+                      onClick={() => handlePaste(currentFolderId)}
+                    >
+                      <Clipboard size={13} /> Paste &ldquo;{clipboard.item.name}&rdquo;
+                    </button>
+                  )}
+                  <span className="items-count">{totalVisibleItems} items</span>
+                </div>
+              </div>
+
+              <div
+                className={`drive-content-scroll ${dragging ? 'drag-over' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  const dropped = await extractDroppedFiles(e.dataTransfer);
+                  handleUpload(dropped, currentFolderId);
+                }}
+                onContextMenu={(e) => {
+                  if (currentFolderId) {
+                    openCtxMenu(e, { type: 'background' });
+                  }
+                }}
+                onClick={() => setSelectedKey(null)}
+              >
+                {dragging && (
+                  <div className="drop-pill-overlay" aria-hidden="true">
+                    <div className="drop-pill-cloud">
+                      <Upload size={20} />
+                    </div>
+                    <div className="drop-pill-badge">
+                      <span>Drop files to upload them to</span>
+                      <span className="drop-pill-folder">
+                        {breadcrumbs[breadcrumbs.length - 1]?.name || 'Drive'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {folderLoading && subfolders.length === 0 && files.length === 0 ? (
+                  viewMode === 'grid' ? (
+                    <div className="drive-grid">
+                      {Array.from({ length: 10 }).map((_, i) => (
+                        <div key={i} className="skeleton-card">
+                          <div className="skeleton skeleton-card-preview" />
+                          <div className="skeleton-card-footer">
+                            <div className="skeleton" style={{ width: 16, height: 16, borderRadius: 4, flexShrink: 0 }} />
+                            <div className="skeleton" style={{ width: `${55 + (i % 4) * 10}%`, height: 13 }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <table className="drive-list-table">
+                      <thead>
+                        <tr>
+                          <th>Name</th>
+                          <th>Modified</th>
+                          <th>Size</th>
+                          <th style={{ width: 44 }}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.from({ length: 8 }).map((_, i) => (
+                          <tr key={i}>
+                            <td>
+                              <div className="drive-list-name">
+                                <div className="skeleton" style={{ width: 18, height: 18, borderRadius: 4 }} />
+                                <div className="skeleton" style={{ width: `${120 + (i % 4) * 35}px`, height: 14 }} />
+                              </div>
+                            </td>
+                            <td>
+                              <div className="skeleton" style={{ width: 85, height: 13 }} />
+                            </td>
+                            <td>
+                              <div className="skeleton" style={{ width: 45, height: 13 }} />
+                            </td>
+                            <td></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )
+                ) : totalVisibleItems === 0 ? (
+                  <div className="empty-state">
+                    {searchQuery ? 'No matching items in this folder.' : 'This folder is empty.'}
+                  </div>
+                ) : viewMode === 'grid' ? (
+                  <div className="drive-grid">
+                    {filteredFolders.map((folder) => {
+                      const key = `d-${folder.id}`;
                       return (
-                        <div className="card empty-state">
-                          No matching files or folders.
+                        <div
+                          key={key}
+                          className={`drive-card ${selectedKey === key ? 'selected' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedKey(key);
+                          }}
+                          onDoubleClick={() => setCurrentFolderId(folder.id)}
+                          onContextMenu={(e) =>
+                            openCtxMenu(e, { type: 'folder', item: folder })
+                          }
+                        >
+                          <div className="drive-card-preview">
+                            <YellowFolderIcon size={54} />
+                          </div>
+                          <div className="drive-card-footer">
+                            <div className="drive-card-title">
+                              <YellowFolderIcon size={16} />
+                              <span className="drive-card-name" title={folder.name}>
+                                {folder.name}
+                              </span>
+                            </div>
+                            <button
+                              className="drive-card-dots"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openCtxMenu(e, { type: 'folder', item: folder });
+                              }}
+                              title="More actions"
+                            >
+                              <MoreVertical size={15} />
+                            </button>
+                          </div>
                         </div>
                       );
-                    }
-                    return (
-                      <div>
-                        {filteredFolders.length > 0 && (
-                          <>
-                            <div className="gdrive-section-label">Folders</div>
-                            <div className="gdrive-folders-grid">
-                              {filteredFolders.map((folder) => {
-                                const key = `d-${folder.id}`;
-                                return (
-                                  <div
-                                    key={key}
-                                    className={`gdrive-folder-pill ${selectedKey === key ? 'selected' : ''}`}
-                                    onClick={() => setSelectedKey(key)}
-                                    onDoubleClick={() => setCurrentFolderId(folder.id)}
-                                  >
-                                    <div className="gdrive-folder-btn" title={`${folder.name} (double-click to open)`}>
-                                      <Folder size={18} color="#5F6368" fill="#5F6368" />
-                                      <span>{folder.name}</span>
-                                    </div>
-                                    <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
-                                      <button
-                                        type="button"
-                                        className="menu-btn"
-                                        onClick={() => setOpenMenuKey(openMenuKey === key ? null : key)}
-                                        title="More actions"
-                                      >
-                                        <MoreVertical size={15} />
-                                      </button>
-                                      {openMenuKey === key && (
-                                        <div className="dropdown-menu">
-                                          <button
-                                            className="dropdown-item"
-                                            onClick={() => {
-                                              setOpenMenuKey(null);
-                                              setCurrentFolderId(folder.id);
-                                            }}
-                                          >
-                                            <Folder size={14} /> Open
-                                          </button>
-                                          <button
-                                            className="dropdown-item"
-                                            onClick={() => {
-                                              setOpenMenuKey(null);
-                                              handleRename('folder', folder.id, folder.name);
-                                            }}
-                                          >
-                                            <Pencil size={14} /> Rename
-                                          </button>
-                                          <button
-                                            className="dropdown-item danger"
-                                            onClick={() => {
-                                              setOpenMenuKey(null);
-                                              handleDeleteFolder(folder.id, folder.name);
-                                            }}
-                                          >
-                                            <Trash2 size={14} /> Delete
-                                          </button>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </>
-                        )}
+                    })}
 
-                        {filteredFiles.length > 0 && (
-                          <>
-                            <div className="gdrive-section-label">Files</div>
-                            <div className="gdrive-files-grid">
-                              {filteredFiles.map((file) => {
-                                const key = `f-${file.id}`;
-                                const isImg = (file.mime_type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
-                                return (
-                                  <div
-                                    key={key}
-                                    className={`gdrive-file-card ${selectedKey === key ? 'selected' : ''}`}
-                                    onClick={() => setSelectedKey(key)}
-                                    onDoubleClick={() => setPreviewFile(file)}
-                                  >
-                                    <div className="gdrive-file-header">
-                                      <div className="gdrive-file-title" title={file.name}>
-                                        {getFileIcon(file.mime_type, file.name)}
-                                        <span>{file.name}</span>
-                                      </div>
-                                      <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
-                                        <button
-                                          type="button"
-                                          className="menu-btn"
-                                          onClick={() => setOpenMenuKey(openMenuKey === key ? null : key)}
-                                          title="More actions"
-                                        >
-                                          <MoreVertical size={15} />
-                                        </button>
-                                        {openMenuKey === key && (
-                                          <div className="dropdown-menu">
-                                            <button
-                                              className="dropdown-item"
-                                              onClick={() => {
-                                                setOpenMenuKey(null);
-                                                setPreviewFile(file);
-                                              }}
-                                            >
-                                              <Eye size={14} /> Preview
-                                            </button>
-                                            <a
-                                              className="dropdown-item"
-                                              href={api.getDownloadUrl(file.id, file.name)}
-                                              onClick={() => setOpenMenuKey(null)}
-                                            >
-                                              <Download size={14} /> Download
-                                            </a>
-                                            <button
-                                              className="dropdown-item"
-                                              onClick={() => {
-                                                setOpenMenuKey(null);
-                                                handleRename('file', file.id, file.name);
-                                              }}
-                                            >
-                                              <Pencil size={14} /> Rename
-                                            </button>
-                                            <button
-                                              className="dropdown-item"
-                                              onClick={() => {
-                                                setOpenMenuKey(null);
-                                                setDetailsFile(file);
-                                              }}
-                                            >
-                                              <Info size={14} /> File details
-                                            </button>
-                                            <button
-                                              className="dropdown-item danger"
-                                              onClick={() => {
-                                                setOpenMenuKey(null);
-                                                handleDeleteFile(file.id, file.name);
-                                              }}
-                                            >
-                                              <Trash2 size={14} /> Delete
-                                            </button>
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="gdrive-thumb" title="Double-click to preview">
-                                      {isImg ? (
-                                        <img
-                                          src={api.getPreviewUrl(file.id, file.name, file.mime_type)}
-                                          alt={file.name}
-                                          loading="lazy"
-                                        />
-                                      ) : (
-                                        <div style={{ textAlign: 'center', color: '#6b7280' }}>
-                                          {getFileIcon(file.mime_type, file.name)}
-                                          <div style={{ fontSize: 11, marginTop: 4 }}>{formatBytes(file.size)}</div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
+                    {filteredFiles.map((file) => {
+                      const key = `f-${file.id}`;
+                      const isImage =
+                        (file.mime_type || '').startsWith('image/') ||
+                        /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
+                      return (
+                        <div
+                          key={key}
+                          className={`drive-card ${selectedKey === key ? 'selected' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedKey(key);
+                          }}
+                          onDoubleClick={() => setPreviewFile(file)}
+                          onContextMenu={(e) =>
+                            openCtxMenu(e, { type: 'file', item: file })
+                          }
+                        >
+                          <div className="drive-card-preview">
+                            {isImage ? (
+                              <img
+                                src={api.getPreviewUrl(file.id, file.name, file.mime_type)}
+                                alt={file.name}
+                                loading="lazy"
+                              />
+                            ) : (
+                              getFileIcon(file.mime_type, file.name, 42)
+                            )}
+                          </div>
+                          <div className="drive-card-footer">
+                            <div className="drive-card-title">
+                              {getFileIcon(file.mime_type, file.name, 16)}
+                              <span className="drive-card-name" title={file.name}>
+                                {file.name}
+                              </span>
                             </div>
-                          </>
-                        )}
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Name</th>
-                            <th>Type</th>
-                            <th>Size</th>
-                            <th style={{ textAlign: 'right' }}>Actions</th>
+                            <button
+                              className="drive-card-dots"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openCtxMenu(e, { type: 'file', item: file });
+                              }}
+                              title="More actions"
+                            >
+                              <MoreVertical size={15} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <table className="drive-list-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Modified</th>
+                        <th>Size</th>
+                        <th style={{ width: 44 }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredFolders.map((folder) => {
+                        const key = `d-${folder.id}`;
+                        return (
+                          <tr
+                            key={key}
+                            className={`drive-list-row ${selectedKey === key ? 'selected' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedKey(key);
+                            }}
+                            onDoubleClick={() => setCurrentFolderId(folder.id)}
+                            onContextMenu={(e) =>
+                              openCtxMenu(e, { type: 'folder', item: folder })
+                            }
+                          >
+                            <td>
+                              <div className="drive-list-name">
+                                <YellowFolderIcon size={18} />
+                                <span>{folder.name}</span>
+                              </div>
+                            </td>
+                            <td>{formatDate(folder.modified_at || folder.created_at)}</td>
+                            <td>â€”</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <button
+                                className="drive-card-dots"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCtxMenu(e, { type: 'folder', item: folder });
+                                }}
+                              >
+                                <MoreVertical size={15} />
+                              </button>
+                            </td>
                           </tr>
-                        </thead>
-                        <tbody>
-                          {filteredFolders.map((folder) => (
-                            <tr key={`d-${folder.id}`}>
-                              <td>
-                                <button
-                                  className="row-link"
-                                  onClick={() => setCurrentFolderId(folder.id)}
-                                >
-                                  <Folder size={18} color="#F9A825" fill="#FFC107" />
-                                  <span>{folder.name}</span>
-                                </button>
-                              </td>
-                              <td>Folder</td>
-                              <td>—</td>
-                              <td style={{ textAlign: 'right' }}>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '4px 8px', marginRight: 6 }}
-                                  title="Rename folder"
-                                  onClick={() => handleRename('folder', folder.id, folder.name)}
-                                >
-                                  <Pencil size={14} />
-                                </button>
-                                <button
-                                  className="btn btn-danger-ghost"
-                                  title="Delete folder"
-                                  disabled={deletingKey === `d-${folder.id}`}
-                                  onClick={() => handleDeleteFolder(folder.id, folder.name)}
-                                >
-                                  {deletingKey === `d-${folder.id}` ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                          {filteredFiles.map((file) => (
-                            <tr key={`f-${file.id}`}>
-                              <td>
-                                <span className="row-link" style={{ cursor: 'default' }}>
-                                  {getFileIcon(file.mime_type, file.name)}
-                                  <span>{file.name}</span>
-                                </span>
-                              </td>
-                              <td>{file.mime_type || 'File'}</td>
-                              <td>{formatBytes(file.size)}</td>
-                              <td style={{ textAlign: 'right' }}>
-                                <a
-                                  className="btn btn-secondary"
-                                  style={{ padding: '4px 8px', marginRight: 6, textDecoration: 'none' }}
-                                  href={api.getDownloadUrl(file.id, file.name)}
-                                  title="Download"
-                                >
-                                  <Download size={14} />
-                                </a>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ padding: '4px 8px', marginRight: 6 }}
-                                  title="Rename file"
-                                  onClick={() => handleRename('file', file.id, file.name)}
-                                >
-                                  <Pencil size={14} />
-                                </button>
-                                <button
-                                  className="btn btn-danger-ghost"
-                                  title="Delete file"
-                                  disabled={deletingKey === `f-${file.id}`}
-                                  onClick={() => handleDeleteFile(file.id, file.name)}
-                                >
-                                  {deletingKey === `f-${file.id}` ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                          {filteredFolders.length === 0 && filteredFiles.length === 0 && (
-                            <tr>
-                              <td colSpan={4} className="empty-state">
-                                No matching files or folders.
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  );
-                })()}
-              </>
-            ) : rootsLoading ? (
-              <div className="card">
-                <div className="loading-row">
-                  <Loader2 size={18} className="spin" />
-                  <span>Loading drives...</span>
+                        );
+                      })}
+
+                      {filteredFiles.map((file) => {
+                        const key = `f-${file.id}`;
+                        return (
+                          <tr
+                            key={key}
+                            className={`drive-list-row ${selectedKey === key ? 'selected' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedKey(key);
+                            }}
+                            onDoubleClick={() => setPreviewFile(file)}
+                            onContextMenu={(e) =>
+                              openCtxMenu(e, { type: 'file', item: file })
+                            }
+                          >
+                            <td>
+                              <div className="drive-list-name">
+                                {getFileIcon(file.mime_type, file.name, 18)}
+                                <span>{file.name}</span>
+                              </div>
+                            </td>
+                            <td>{formatDate(file.modified_at || file.created_at)}</td>
+                            <td>{formatBytes(file.size)}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <button
+                                className="drive-card-dots"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCtxMenu(e, { type: 'file', item: file });
+                                }}
+                              >
+                                <MoreVertical size={15} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </main>
+
+            {/* Right-Side Details Drawer (Images 4 & 5) */}
+            {detailsItem && (
+              <aside className="details-drawer">
+                <div className="details-drawer-header">
+                  <span className="details-drawer-title" title={detailsItem.name}>
+                    {detailsItem.name}
+                  </span>
+                  <button
+                    className="toast-close"
+                    onClick={() => setDetailsItem(null)}
+                    aria-label="Close details"
+                  >
+                    <X size={18} />
+                  </button>
                 </div>
-              </div>
-            ) : (
-              <div className="card empty-state">
-                No drives available yet. {user.role === 'superadmin' ? 'Create an employee to initialize their drive.' : ''}
-              </div>
+
+                <div className="details-preview-box">
+                  {detailsItem.itemType === 'folder' ? (
+                    <YellowFolderIcon size={64} />
+                  ) : (detailsItem.mime_type || '').startsWith('image/') ||
+                    /\.(png|jpe?g|webp|gif|svg)$/i.test(detailsItem.name) ? (
+                    <img
+                      src={api.getPreviewUrl(detailsItem.id, detailsItem.name, detailsItem.mime_type)}
+                      alt={detailsItem.name}
+                      onClick={() => setPreviewFile(detailsItem)}
+                      style={{ cursor: 'pointer' }}
+                    />
+                  ) : (
+                    getFileIcon(detailsItem.mime_type, detailsItem.name, 52)
+                  )}
+                </div>
+
+                <div className="details-actions">
+                  {detailsItem.itemType === 'file' && (
+                    <button
+                      className="details-action-btn"
+                      onClick={() => setPreviewFile(detailsItem)}
+                    >
+                      <Eye size={14} /> Preview
+                    </button>
+                  )}
+                  {(detailsItem.web_view_link || detailsItem.gdrive_id) && (
+                    <a
+                      className="details-action-btn"
+                      href={
+                        detailsItem.web_view_link ||
+                        (detailsItem.itemType === 'folder'
+                          ? `https://drive.google.com/drive/folders/${detailsItem.gdrive_id}`
+                          : `https://drive.google.com/file/d/${detailsItem.gdrive_id}/view`)
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink size={14} /> Open in Drive
+                    </a>
+                  )}
+                  <button
+                    className="details-action-btn"
+                    onClick={() => handleCopyLink(detailsItem, detailsItem.itemType)}
+                  >
+                    <Share2 size={14} /> Share
+                  </button>
+                </div>
+
+                <div className="details-meta">
+                  <div className="details-section-label">DETAILS</div>
+                  <div className="details-row">
+                    <span className="details-row-label">Type</span>
+                    <span className="details-row-value">
+                      {detailsItem.itemType === 'folder'
+                        ? 'Folder'
+                        : detailsItem.mime_type || 'File'}
+                    </span>
+                  </div>
+                  {detailsItem.itemType === 'file' && (
+                    <div className="details-row">
+                      <span className="details-row-label">Size</span>
+                      <span className="details-row-value">{formatBytes(detailsItem.size)}</span>
+                    </div>
+                  )}
+                  <div className="details-row">
+                    <span className="details-row-label">Modified</span>
+                    <span className="details-row-value">
+                      {formatDate(detailsItem.modified_at || detailsItem.created_at)}
+                    </span>
+                  </div>
+                  <div className="details-row">
+                    <span className="details-row-label">Created</span>
+                    <span className="details-row-value">
+                      {formatDate(detailsItem.created_at)}
+                    </span>
+                  </div>
+                  {(detailsItem.web_view_link || detailsItem.gdrive_id) && (
+                    <div className="details-row">
+                      <span className="details-row-label">Link</span>
+                      <a
+                        className="details-open-link"
+                        href={
+                          detailsItem.web_view_link ||
+                          (detailsItem.itemType === 'folder'
+                            ? `https://drive.google.com/drive/folders/${detailsItem.gdrive_id}`
+                            : `https://drive.google.com/file/d/${detailsItem.gdrive_id}/view`)
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open â†—
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </aside>
             )}
           </div>
-        )}
+        </>
+      )}
 
-        {tab === 'employees' && user.role === 'superadmin' && (
+      {tab === 'employees' && isSuperadmin && (
+        <div className="admin-page">
           <EmployeesView
             employees={employees}
             onRefresh={() => {
               loadEmployees();
               loadRoots();
             }}
+            onOpenFolder={(folderId) => {
+              setTab('drive');
+              setCurrentFolderId(folderId);
+            }}
             notify={notify}
           />
-        )}
+        </div>
+      )}
 
-        {tab === 'permissions' && user.role === 'superadmin' && (
+      {tab === 'permissions' && isSuperadmin && (
+        <div className="admin-page">
           <PermissionsView
             employees={employees}
             permissions={permissions}
             onRefresh={loadPermissions}
             notify={notify}
           />
-        )}
+        </div>
+      )}
 
-        {detailsFile && (
-          <div className="sidepanel-backdrop" onClick={() => setDetailsFile(null)}>
-            <aside className="sidepanel" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14, minWidth: 0 }}>
-                  {getFileIcon(detailsFile.mime_type, detailsFile.name)}
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {detailsFile.name}
-                  </span>
-                </div>
-                <button className="toast-close" onClick={() => setDetailsFile(null)}>
-                  <X size={18} />
-                </button>
-              </div>
-              <div className="sidepanel-body">
-                {((detailsFile.mime_type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(detailsFile.name)) && (
-                  <div className="gdrive-thumb" style={{ height: 160 }} onClick={() => setPreviewFile(detailsFile)}>
-                    <img
-                      src={api.getPreviewUrl(detailsFile.id, detailsFile.name, detailsFile.mime_type)}
-                      alt={detailsFile.name}
-                    />
-                  </div>
-                )}
-                <div className="sidepanel-row">
-                  <span className="sidepanel-label">Type</span>
-                  <span>{detailsFile.mime_type || 'Unknown'}</span>
-                </div>
-                <div className="sidepanel-row">
-                  <span className="sidepanel-label">Size</span>
-                  <span>{formatBytes(detailsFile.size)}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                  <a
-                    className="btn btn-primary"
-                    style={{ textDecoration: 'none', flex: 1 }}
-                    href={api.getDownloadUrl(detailsFile.id, detailsFile.name)}
-                  >
-                    <Download size={14} /> Download
-                  </a>
+      {/* Context Menu (Images 2 & 3) */}
+      {contextMenu && (
+        <div
+          className="ctx-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {contextMenu.type === 'background' ? (
+            <>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  setContextMenu(null);
+                  handleCreateFolder(currentFolderId);
+                }}
+              >
+                <FolderPlus size={15} /> New folder
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  setContextMenu(null);
+                  uploadTargetFolderRef.current = currentFolderId;
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload size={15} /> Upload file
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  setContextMenu(null);
+                  uploadTargetFolderRef.current = currentFolderId;
+                  folderInputRef.current?.click();
+                }}
+              >
+                <FolderInput size={15} /> Upload folder
+              </button>
+              {clipboard && (
+                <>
+                  <div className="ctx-divider" />
                   <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ flex: 1 }}
-                    onClick={() => handleCopyLink(detailsFile)}
+                    className="ctx-item primary"
+                    onClick={() => {
+                      setContextMenu(null);
+                      handlePaste(currentFolderId);
+                    }}
                   >
-                    <Link2 size={14} /> Copy link
+                    <Clipboard size={15} /> Paste &ldquo;{clipboard.item.name}&rdquo;
                   </button>
-                </div>
-              </div>
-            </aside>
-          </div>
-        )}
-
-        {moveTarget && (
-          <MoveModal
-            target={moveTarget}
-            roots={[...(myDrive ? [myDrive] : []), ...sharedFolders]}
-            onClose={() => setMoveTarget(null)}
-            onMove={async (targetFolderId) => {
-              try {
-                await api.moveItem(
-                  moveTarget.type,
-                  moveTarget.id,
-                  targetFolderId,
-                  moveTarget.oldParentGdriveId || null
-                );
-                setMoveTarget(null);
-                loadFolder(currentFolderId, true);
-                notify('success', `Moved "${moveTarget.name}" successfully.`);
-              } catch (err) {
-                notify('error', err.message);
-              }
-            }}
-          />
-        )}
-
-        {dialog && (
-          <div className="modal-backdrop" onClick={() => setDialog(null)}>
-            <form
-              className="modal-card"
-              style={{ maxWidth: 400 }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const d = dialog;
-                setDialog(null);
-                d.onConfirm(d.value);
-              }}
-            >
-              <div className="modal-header">
-                <span style={{ fontWeight: 600, fontSize: 15 }}>{dialog.title}</span>
-                <button type="button" className="toast-close" onClick={() => setDialog(null)}>
-                  <X size={18} />
+                </>
+              )}
+              <div className="ctx-divider" />
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  setContextMenu(null);
+                  if (currentFolderId) loadFolder(currentFolderId, true);
+                }}
+              >
+                <RefreshCw size={15} /> Refresh
+              </button>
+            </>
+          ) : contextMenu.type === 'folder' ? (
+            <>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setCurrentFolderId(f.id);
+                }}
+              >
+                <YellowFolderIcon size={16} /> Open folder
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  uploadTargetFolderRef.current = f.id;
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload size={15} /> Upload file here
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  uploadTargetFolderRef.current = f.id;
+                  folderInputRef.current?.click();
+                }}
+              >
+                <FolderInput size={15} /> Upload folder here
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  handleCreateFolder(f.id);
+                }}
+              >
+                <FolderPlus size={15} /> Create folder here
+              </button>
+              <div className="ctx-divider" />
+              {!contextMenu.isRoot && (
+                <>
+                  <button
+                    className="ctx-item"
+                    onClick={() => {
+                      const f = contextMenu.item;
+                      setContextMenu(null);
+                      setMoveTarget({ type: 'folder', id: f.id, name: f.name });
+                    }}
+                  >
+                    <FolderInput size={15} /> Move to...
+                  </button>
+                  <button
+                    className="ctx-item"
+                    onClick={() => {
+                      const f = contextMenu.item;
+                      setContextMenu(null);
+                      setClipboard({ mode: 'cut', item: { type: 'folder', id: f.id, name: f.name } });
+                      notify('success', `Cut "${f.name}" â€” open target folder to paste.`);
+                    }}
+                  >
+                    <Scissors size={15} /> Cut
+                  </button>
+                  <button
+                    className="ctx-item"
+                    onClick={() => {
+                      const f = contextMenu.item;
+                      setContextMenu(null);
+                      handleRename('folder', f.id, f.name);
+                    }}
+                  >
+                    <Pencil size={15} /> Rename
+                  </button>
+                </>
+              )}
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  handleCopyLink(f, 'folder');
+                }}
+              >
+                <Share2 size={15} /> Share / Get link
+              </button>
+              {isSuperadmin && (
+                <button
+                  className="ctx-item primary"
+                  onClick={() => {
+                    const f = contextMenu.item;
+                    setContextMenu(null);
+                    setManageAccessFolder(f);
+                  }}
+                >
+                  <Shield size={15} /> Manage Access
                 </button>
-              </div>
-              <div style={{ padding: 18 }}>
-                {dialog.mode === 'prompt' ? (
-                  <input
-                    className="input"
-                    autoFocus
-                    value={dialog.value}
-                    placeholder={dialog.placeholder}
-                    onChange={(e) => setDialog((prev) => ({ ...prev, value: e.target.value }))}
-                    required
-                  />
-                ) : (
-                  <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>{dialog.message}</p>
-                )}
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '0 18px 16px' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setDialog(null)}>
-                  Cancel
+              )}
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setDetailsItem({ ...f, itemType: 'folder' });
+                }}
+              >
+                <Info size={15} /> Details
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  handleCopyLink(f, 'folder');
+                }}
+              >
+                <Link2 size={15} /> Copy link
+              </button>
+              {!contextMenu.isRoot && (
+                <>
+                  <div className="ctx-divider" />
+                  <button
+                    className="ctx-item danger"
+                    onClick={() => {
+                      const f = contextMenu.item;
+                      setContextMenu(null);
+                      handleDeleteFolder(f.id, f.name);
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setPreviewFile(f);
+                }}
+              >
+                <Eye size={15} /> Preview
+              </button>
+              <a
+                className="ctx-item"
+                style={{ textDecoration: 'none' }}
+                href={api.getDownloadUrl(contextMenu.item.id, contextMenu.item.name)}
+                onClick={() => setContextMenu(null)}
+              >
+                <Download size={15} /> Download
+              </a>
+              <div className="ctx-divider" />
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setMoveTarget({ type: 'file', id: f.id, name: f.name });
+                }}
+              >
+                <FolderInput size={15} /> Move to...
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setClipboard({ mode: 'copy', item: { type: 'file', id: f.id, name: f.name } });
+                  notify('success', `Copied "${f.name}" â€” open target folder to paste.`);
+                }}
+              >
+                <Copy size={15} /> Make a copy
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setClipboard({ mode: 'cut', item: { type: 'file', id: f.id, name: f.name } });
+                  notify('success', `Cut "${f.name}" â€” open target folder to paste.`);
+                }}
+              >
+                <Scissors size={15} /> Cut
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  handleRename('file', f.id, f.name);
+                }}
+              >
+                <Pencil size={15} /> Rename
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  setDetailsItem({ ...f, itemType: 'file' });
+                }}
+              >
+                <Info size={15} /> Details
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  handleCopyLink(f, 'file');
+                }}
+              >
+                <Link2 size={15} /> Copy link
+              </button>
+              <div className="ctx-divider" />
+              <button
+                className="ctx-item danger"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
+                  handleDeleteFile(f.id, f.name);
+                }}
+              >
+                <Trash2 size={15} /> Delete
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Upload Queue (Google Drive style) */}
+      {uploads.length > 0 && (() => {
+        const activeUploads = uploads.filter((u) => u.status === 'uploading');
+        const activeCount = activeUploads.length;
+        const doneCount = uploads.filter((u) => u.status === 'done').length;
+        const allStarting = activeCount > 0 && activeUploads.every((u) => u.progress === 0);
+
+        return (
+          <div className="upload-panel">
+            <div className="upload-panel-header">
+              <span>
+                {activeCount > 0
+                  ? `Uploading ${activeCount} ${activeCount === 1 ? 'item' : 'items'}`
+                  : `${doneCount} ${doneCount === 1 ? 'upload' : 'uploads'} complete`}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  className="toast-close"
+                  onClick={() => setUploadCollapsed((v) => !v)}
+                  aria-label={uploadCollapsed ? 'Expand uploads' : 'Collapse uploads'}
+                >
+                  {uploadCollapsed ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
                 </button>
                 <button
-                  type="submit"
-                  className="btn btn-primary"
-                  style={dialog.danger ? { backgroundColor: 'var(--danger)' } : undefined}
+                  type="button"
+                  className="toast-close"
+                  onClick={() => {
+                    activeUploads.forEach((u) => u.xhr?.abort?.());
+                    setUploads([]);
+                  }}
+                  aria-label="Close uploads"
                 >
-                  {dialog.confirmLabel || 'Confirm'}
+                  <X size={17} />
                 </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {previewFile && (
-          <div className="modal-backdrop" onClick={() => setPreviewFile(null)}>
-            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
-                  {getFileIcon(previewFile.mime_type, previewFile.name)}
-                  <span>{previewFile.name}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <a
-                    className="btn btn-secondary"
-                    style={{ textDecoration: 'none' }}
-                    href={api.getDownloadUrl(previewFile.id, previewFile.name)}
-                  >
-                    <Download size={14} /> Download
-                  </a>
-                  <button className="toast-close" onClick={() => setPreviewFile(null)}>
-                    <X size={18} />
-                  </button>
-                </div>
-              </div>
-              <div className="modal-body">
-                {((previewFile.mime_type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(previewFile.name)) ? (
-                  <img
-                    src={api.getPreviewUrl(previewFile.id, previewFile.name, previewFile.mime_type)}
-                    alt={previewFile.name}
-                  />
-                ) : ((previewFile.mime_type === 'application/pdf') || /\.pdf$/i.test(previewFile.name)) ? (
-                  <iframe
-                    src={api.getPreviewUrl(previewFile.id, previewFile.name, 'application/pdf')}
-                    title={previewFile.name}
-                  />
-                ) : (
-                  <div className="empty-state">
-                    Preview is not available for this file type ({formatBytes(previewFile.size)}). Click Download to open it.
-                  </div>
-                )}
               </div>
             </div>
-          </div>
-        )}
 
-        {detailsFile && (
-          <div className="sidepanel-backdrop" onClick={() => setDetailsFile(null)}>
-            <aside className="sidepanel" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14, minWidth: 0 }}>
-                  {getFileIcon(detailsFile.mime_type, detailsFile.name)}
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {detailsFile.name}
-                  </span>
-                </div>
-                <button className="toast-close" onClick={() => setDetailsFile(null)}>
-                  <X size={18} />
-                </button>
-              </div>
-              <div className="sidepanel-body">
-                {((detailsFile.mime_type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(detailsFile.name)) && (
-                  <div className="gdrive-thumb" style={{ height: 160 }} onClick={() => setPreviewFile(detailsFile)}>
-                    <img
-                      src={api.getPreviewUrl(detailsFile.id, detailsFile.name, detailsFile.mime_type)}
-                      alt={detailsFile.name}
-                    />
+            {!uploadCollapsed && (
+              <>
+                {activeCount > 0 && (
+                  <div className="upload-subbar">
+                    <span>{allStarting ? 'Starting upload...' : 'Uploading...'}</span>
+                    <button
+                      type="button"
+                      className="upload-cancel-link"
+                      onClick={() => {
+                        activeUploads.forEach((u) => u.xhr?.abort?.());
+                        setUploads([]);
+                      }}
+                    >
+                      Cancel
+                    </button>
                   </div>
                 )}
-                <div className="sidepanel-row">
-                  <span className="sidepanel-label">Type</span>
-                  <span>{detailsFile.mime_type || 'Unknown'}</span>
-                </div>
-                <div className="sidepanel-row">
-                  <span className="sidepanel-label">Size</span>
-                  <span>{formatBytes(detailsFile.size)}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                  <a
-                    className="btn btn-primary"
-                    style={{ textDecoration: 'none', flex: 1 }}
-                    href={api.getDownloadUrl(detailsFile.id, detailsFile.name)}
-                  >
-                    <Download size={14} /> Download
-                  </a>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ flex: 1 }}
-                    onClick={() => handleCopyLink(detailsFile)}
-                  >
-                    <Link2 size={14} /> Copy link
-                  </button>
-                </div>
-              </div>
-            </aside>
-          </div>
-        )}
 
-        {moveTarget && (
-          <MoveModal
-            target={moveTarget}
-            roots={[...(myDrive ? [myDrive] : []), ...sharedFolders]}
-            onClose={() => setMoveTarget(null)}
-            onMove={async (targetFolderId) => {
+                <div className="upload-panel-body">
+                  {uploads.map((u) => {
+                    const r = 9;
+                    const circ = 2 * Math.PI * r;
+                    const offset = circ - (u.progress / 100) * circ;
+                    return (
+                      <div key={u.id} className="upload-row-drive">
+                        <div className="upload-row-left">
+                          {getFileIcon('', u.name, 16)}
+                          <span className="upload-row-name" title={u.name}>
+                            {u.name}
+                          </span>
+                        </div>
+                        <div className="upload-row-status">
+                          {u.status === 'done' ? (
+                            <CheckCircle2 size={18} color="#16a34a" />
+                          ) : u.status === 'error' ? (
+                            <AlertCircle size={18} color="#dc2626" />
+                          ) : (
+                            <button
+                              type="button"
+                              className="upload-ring-btn"
+                              title="Cancel upload"
+                              aria-label={`Cancel ${u.name}`}
+                              onClick={() => {
+                                u.xhr?.abort?.();
+                                setUploads((prev) => prev.filter((item) => item.id !== u.id));
+                              }}
+                            >
+                              <svg width="22" height="22" viewBox="0 0 22 22">
+                                <circle
+                                  cx="11"
+                                  cy="11"
+                                  r={r}
+                                  fill="none"
+                                  stroke="#e2e8f0"
+                                  strokeWidth="2.5"
+                                />
+                                <circle
+                                  cx="11"
+                                  cy="11"
+                                  r={r}
+                                  fill="none"
+                                  stroke="#1a73e8"
+                                  strokeWidth="2.5"
+                                  strokeDasharray={circ}
+                                  strokeDashoffset={offset}
+                                  strokeLinecap="round"
+                                  transform="rotate(-90 11 11)"
+                                  style={{ transition: 'stroke-dashoffset 0.2s ease' }}
+                                />
+                              </svg>
+                              <span className="upload-ring-cancel">
+                                <X size={11} strokeWidth={2.5} />
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Manage Download Access Modal (Image 6) */}
+      {manageAccessFolder && (
+        <ManageAccessModal
+          folder={manageAccessFolder}
+          employees={employees}
+          onClose={() => setManageAccessFolder(null)}
+          onUpdated={() => {
+            loadPermissions();
+            loadRoots();
+          }}
+          notify={notify}
+        />
+      )}
+
+      {/* Move Modal */}
+      {moveTarget && (
+        <MoveModal
+          target={moveTarget}
+          roots={rootFolders}
+          onClose={() => setMoveTarget(null)}
+          onMove={async (targetFolderId) => {
+            try {
+              await api.moveItem(moveTarget.type, moveTarget.id, targetFolderId);
+              setMoveTarget(null);
+              loadFolder(currentFolderId, true);
+              notify('success', `Moved "${moveTarget.name}" successfully.`);
+            } catch (err) {
+              notify('error', err.message);
+            }
+          }}
+        />
+      )}
+
+      {/* Preview Modal */}
+      {previewFile && (
+        <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+      )}
+
+      {/* Prompt / Confirm Dialog */}
+      {dialog && (
+        <div className="modal-backdrop" onClick={() => setDialog(null)}>
+          <form
+            className="modal-card"
+            style={{ maxWidth: 400 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const d = dialog;
+              setDialog(null);
+              setActionLoading(true);
               try {
-                await api.moveItem(
-                  moveTarget.type,
-                  moveTarget.id,
-                  targetFolderId,
-                  moveTarget.oldParentGdriveId || null
-                );
-                setMoveTarget(null);
-                loadFolder(currentFolderId, true);
-                notify('success', `Moved "${moveTarget.name}" successfully.`);
-              } catch (err) {
-                notify('error', err.message);
+                await d.onConfirm(d.value);
+              } finally {
+                setActionLoading(false);
               }
             }}
-          />
-        )}
-
-        {dialog && (
-          <div className="modal-backdrop" onClick={() => setDialog(null)}>
-            <form
-              className="modal-card"
-              style={{ maxWidth: 400 }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={(e) => {
-                e.preventDefault();
-                const d = dialog;
-                setDialog(null);
-                d.onConfirm(d.value);
-              }}
-            >
-              <div className="modal-header">
-                <span style={{ fontWeight: 600, fontSize: 15 }}>{dialog.title}</span>
-                <button type="button" className="toast-close" onClick={() => setDialog(null)}>
-                  <X size={18} />
-                </button>
-              </div>
-              <div style={{ padding: 18 }}>
-                {dialog.mode === 'prompt' ? (
-                  <input
-                    className="input"
-                    autoFocus
-                    value={dialog.value}
-                    placeholder={dialog.placeholder}
-                    onChange={(e) => setDialog((prev) => ({ ...prev, value: e.target.value }))}
-                    required
-                  />
-                ) : (
-                  <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>{dialog.message}</p>
-                )}
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '0 18px 16px' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setDialog(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  style={dialog.danger ? { backgroundColor: 'var(--danger)' } : undefined}
-                >
-                  {dialog.confirmLabel || 'Confirm'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {uploads.length > 0 && (
-          <div className="upload-tray">
-            <div className="upload-tray-header">
-              <span>Uploads ({uploads.length})</span>
-              <button
-                type="button"
-                className="toast-close"
-                onClick={() => setUploads([])}
-                aria-label="Close upload tray"
-              >
-                <X size={14} />
+          >
+            <div className="modal-header">
+              <span style={{ fontWeight: 600, fontSize: 15 }}>{dialog.title}</span>
+              <button type="button" className="toast-close" onClick={() => setDialog(null)}>
+                <X size={18} />
               </button>
             </div>
-            <div className="upload-tray-body">
-              {uploads.map((u) => (
-                <div key={u.id} className="upload-tray-item">
-                  <div className="upload-tray-meta">
-                    <span className="upload-tray-name">{u.name}</span>
-                    {u.status === 'uploading' && (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#2563eb' }}>
-                        <Loader2 size={13} className="spin" /> {u.progress}%
-                        <button
-                          type="button"
-                          className="toast-close"
-                          title="Cancel upload"
-                          onClick={() => u.xhr?.abort()}
-                        >
-                          <X size={13} />
-                        </button>
-                      </span>
-                    )}
-                    {u.status === 'done' && (
-                      <CheckCircle2 size={15} color="#16a34a" />
-                    )}
-                    {u.status === 'error' && (
-                      <AlertCircle size={15} color="#dc2626" />
-                    )}
-                  </div>
-                  <div className="progress-bar">
-                    <div
-                      className={`progress-fill ${u.status === 'done' ? 'done' : u.status === 'error' ? 'error' : ''}`}
-                      style={{ width: `${u.status === 'error' ? 100 : u.progress}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+            <div style={{ padding: 18 }}>
+              {dialog.mode === 'prompt' ? (
+                <input
+                  className="input"
+                  autoFocus
+                  value={dialog.value}
+                  placeholder={dialog.placeholder}
+                  onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                />
+              ) : (
+                <p style={{ fontSize: 14, color: '#475569' }}>{dialog.message}</p>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setDialog(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`btn ${dialog.danger ? 'btn-revoke' : 'btn-primary'}`}
+                >
+                  {dialog.confirmLabel}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
+  const [loading, setLoading] = useState(true);
+  const [visibleToAll, setVisibleToAll] = useState(false);
+  const [folderPerms, setFolderPerms] = useState([]);
+  const [busyId, setBusyId] = useState(null);
+
+  useEffect(() => {
+    load();
+  }, [folder.id]);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await api.getFolderAccess(folder.id);
+      setVisibleToAll(Boolean(res.visible_to_all));
+      setFolderPerms(res.permissions || []);
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleToggleVisible() {
+    const next = !visibleToAll;
+    setVisibleToAll(next);
+    try {
+      await api.toggleFolderVisibility(folder.id, next);
+      onUpdated();
+      notify('success', next ? 'Folder is now visible to all.' : 'Restricted folder visibility.');
+    } catch (err) {
+      setVisibleToAll(!next);
+      notify('error', err.message);
+    }
+  }
+
+  async function handleGrant(emp) {
+    setBusyId(emp.id);
+    try {
+      await api.grantPermission({
+        target_owner_id: folder.owner_id,
+        granted_to_user_id: emp.id,
+        access_type: 'specific',
+        folder_id: folder.id,
+      });
+      await load();
+      onUpdated();
+      notify('success', `Granted access to ${emp.name}.`);
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRevoke(permId) {
+    setBusyId(permId);
+    try {
+      await api.revokePermission(permId);
+      await load();
+      onUpdated();
+      notify('success', 'Access revoked.');
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const permByUserId = {};
+  for (const p of folderPerms) {
+    permByUserId[p.granted_to_user_id] = p;
+  }
+
+  const eligibleEmployees = employees.filter((e) => Number(e.id) !== Number(folder.owner_id));
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 15 }}>Manage Download Access</div>
+            <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+              Folder : {folder.name}
             </div>
           </div>
-        )}
-      </main>
+          <button className="toast-close" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="access-modal-body">
+          {loading ? (
+            <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+              <Loader2 size={18} className="spin" /> Loading access settings...
+            </div>
+          ) : (
+            <>
+              <div>
+                <div className="access-section-title">FOLDER VISIBILITY</div>
+                <div className="access-visibility-row">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <Eye size={16} color="#475569" />
+                    Visible to All
+                  </span>
+                  <button
+                    type="button"
+                    className={`toggle-switch ${visibleToAll ? 'on' : ''}`}
+                    onClick={handleToggleVisible}
+                    aria-pressed={visibleToAll}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="access-section-title">EMPLOYEE ACCESS</div>
+                <div className="access-list">
+                  {eligibleEmployees.length === 0 ? (
+                    <div style={{ fontSize: 12, color: '#64748b', padding: 8 }}>
+                      No other employees found.
+                    </div>
+                  ) : (
+                    eligibleEmployees.map((emp) => {
+                      const existing = permByUserId[emp.id];
+                      const isGranted = Boolean(existing);
+                      return (
+                        <div
+                          key={emp.id}
+                          className={`access-item-row ${isGranted ? 'granted' : ''}`}
+                        >
+                          <span>{emp.name}</span>
+                          {isGranted ? (
+                            <button
+                              type="button"
+                              className="btn-revoke"
+                              disabled={busyId === existing.id}
+                              onClick={() => handleRevoke(existing.id)}
+                            >
+                              Revoke
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-grant"
+                              disabled={busyId === emp.id}
+                              onClick={() => handleGrant(emp)}
+                            >
+                              Grant
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="access-section-title">CURRENTLY GRANTED</div>
+                <div className="granted-pills">
+                  {visibleToAll && <span className="pill-blue">All Employees</span>}
+                  {folderPerms.map((p) => (
+                    <span key={p.id} className="pill-green">
+                      {p.granted_to_name}
+                    </span>
+                  ))}
+                  {!visibleToAll && folderPerms.length === 0 && (
+                    <span style={{ fontSize: 12, color: '#64748b' }}>None</span>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="button" className="btn btn-primary" onClick={onClose}>
+                  Done
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -1430,7 +2094,7 @@ function PasswordInput({ value, onChange, placeholder, required }) {
       <button
         type="button"
         className="password-toggle"
-        onClick={() => setShow((s) => !s)}
+        onClick={() => setShow((prev) => !prev)}
         aria-label={show ? 'Hide password' : 'Show password'}
       >
         {show ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -1440,99 +2104,111 @@ function PasswordInput({ value, onChange, placeholder, required }) {
 }
 
 function MoveModal({ target, roots, onClose, onMove }) {
-  const [navHistory, setNavHistory] = useState([]);
-  const [currentNav, setCurrentNav] = useState(null);
-  const [folders, setFolders] = useState(roots || []);
-  const [selectedId, setSelectedId] = useState(null);
+  const [browseFolderId, setBrowseFolderId] = useState(roots[0]?.id || null);
+  const [subfolders, setSubfolders] = useState([]);
+  const [breadcrumbs, setBreadcrumbs] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [moving, setMoving] = useState(false);
 
   useEffect(() => {
-    if (!currentNav) {
-      setFolders(roots || []);
-      return;
-    }
+    if (!browseFolderId) return;
     setLoading(true);
     api
-      .listFolder(currentNav.id)
-      .then((res) => setFolders(res.folders || []))
-      .catch(() => setFolders([]))
+      .listFolder(browseFolderId)
+      .then((res) => {
+        setSubfolders(res.folders || []);
+        setBreadcrumbs(res.breadcrumbs || []);
+      })
+      .catch(() => {})
       .finally(() => setLoading(false));
-  }, [currentNav, roots]);
-
-  const destId = selectedId || currentNav?.id;
+  }, [browseFolderId]);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <span style={{ fontWeight: 600, fontSize: 15 }}>Move "{target.name}"</span>
-          <button type="button" className="toast-close" onClick={onClose}>
+          <span style={{ fontWeight: 600, fontSize: 15 }}>Move &ldquo;{target.name}&rdquo;</span>
+          <button className="toast-close" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-          {currentNav && (
+        <div style={{ padding: 18 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+            {roots.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                className={`btn ${breadcrumbs[0]?.id === r.id ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setBrowseFolderId(r.id)}
+              >
+                {r.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="breadcrumbs" style={{ marginBottom: 10 }}>
+            {breadcrumbs.map((b, i) => (
+              <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {i > 0 && <ChevronRight size={13} />}
+                <button type="button" className="crumb-btn" onClick={() => setBrowseFolderId(b.id)}>
+                  {b.name}
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div
+            style={{
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              maxHeight: 200,
+              overflowY: 'auto',
+              marginBottom: 16,
+            }}
+          >
+            {loading ? (
+              <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: '#64748b' }}>
+                Loading folders...
+              </div>
+            ) : subfolders.length === 0 ? (
+              <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: '#64748b' }}>
+                No subfolders here.
+              </div>
+            ) : (
+              subfolders
+                .filter((sf) => !(target.type === 'folder' && sf.id === target.id))
+                .map((sf) => (
+                  <button
+                    key={sf.id}
+                    type="button"
+                    className="ctx-item"
+                    onClick={() => setBrowseFolderId(sf.id)}
+                  >
+                    <YellowFolderIcon size={16} />
+                    <span>{sf.name}</span>
+                  </button>
+                ))
+            )}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
+            </button>
             <button
               type="button"
-              className="btn btn-secondary"
-              style={{ padding: '4px 8px' }}
-              onClick={() => {
-                const next = navHistory.slice(0, -1);
-                setNavHistory(next);
-                setCurrentNav(next[next.length - 1] || null);
-                setSelectedId(null);
+              className="btn btn-primary"
+              disabled={!browseFolderId || moving}
+              onClick={async () => {
+                setMoving(true);
+                await onMove(browseFolderId);
+                setMoving(false);
               }}
             >
-              <ChevronLeft size={14} /> Back
+              {moving ? 'Moving...' : 'Move Here'}
             </button>
-          )}
-          <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
-            {currentNav ? currentNav.name : 'Select Drive / Folder'}
-          </span>
-        </div>
-        <div style={{ maxHeight: 280, overflowY: 'auto', padding: 10 }}>
-          {loading ? (
-            <div className="loading-row">
-              <Loader2 size={16} className="spin" /> Loading...
-            </div>
-          ) : folders.length === 0 ? (
-            <div className="empty-state" style={{ padding: 24 }}>No subfolders here.</div>
-          ) : (
-            folders
-              .filter((f) => !(target.type === 'folder' && f.id === target.id))
-              .map((f) => (
-                <div
-                  key={f.id}
-                  className={`gdrive-folder-pill ${selectedId === f.id ? 'selected' : ''}`}
-                  style={{ marginBottom: 6, cursor: 'pointer' }}
-                  onClick={() => setSelectedId(f.id)}
-                  onDoubleClick={() => {
-                    setNavHistory((prev) => [...prev, f]);
-                    setCurrentNav(f);
-                    setSelectedId(null);
-                  }}
-                >
-                  <div className="gdrive-folder-btn">
-                    <Folder size={17} color="#F9A825" fill="#FFC107" />
-                    <span>{f.owner_name || f.name}</span>
-                  </div>
-                  <ChevronRight size={14} color="#6b7280" />
-                </div>
-              ))
-          )}
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!destId}
-            onClick={() => destId && onMove(destId)}
-          >
-            Move Here
-          </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1542,6 +2218,7 @@ function MoveModal({ target, roots, onClose, onMove }) {
 function LoginView({ onSuccess }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -1551,9 +2228,6 @@ function LoginView({ onSuccess }) {
     setLoading(true);
     try {
       const res = await api.login(username, password);
-      if (!res?.user) {
-        throw new Error('Unexpected response from server.');
-      }
       onSuccess(res.user);
     } catch (err) {
       setError(err.message);
@@ -1564,347 +2238,109 @@ function LoginView({ onSuccess }) {
 
   return (
     <div className="login-page">
-      <form className="login-card" onSubmit={handleSubmit}>
-        <div className="login-brand">
-          <HardDrive size={24} color="#2563eb" />
-          <h1>FistoDriveManager</h1>
-        </div>
-        {error && <div className="alert alert-error">{error}</div>}
-        <div className="form-group">
-          <label>Username</label>
-          <input
-            className="input"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="Enter username"
-            required
-          />
-        </div>
-        <div className="form-group">
-          <label>Password</label>
-          <PasswordInput
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter password"
-            required
-          />
-        </div>
-        <button className="btn btn-primary btn-full" type="submit" disabled={loading}>
-          {loading ? 'Signing in...' : 'Sign in'}
-        </button>
-      </form>
-    </div>
-  );
-}
-
-function EmployeesView({ employees, onRefresh, notify }) {
-  const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
-
-  async function handleCreate(e) {
-    e.preventDefault();
-    setCreating(true);
-    try {
-      await api.createEmployee({ name, username, password });
-      setName('');
-      setUsername('');
-      setPassword('');
-      onRefresh();
-      notify('success', 'Employee created with their personal folder.');
-    } catch (err) {
-      notify('error', err.message);
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function handleDelete(id, empName) {
-    if (!window.confirm(`Delete employee "${empName}"?`)) return;
-    setDeletingId(id);
-    try {
-      await api.deleteEmployee(id);
-      onRefresh();
-      notify('success', 'Employee deleted.');
-    } catch (err) {
-      notify('error', err.message);
-    } finally {
-      setDeletingId(null);
-    }
-  }
-
-  return (
-    <div>
-      <div className="page-header">
-        <h2 className="page-title">Employees</h2>
-      </div>
-
-      <form className="card" onSubmit={handleCreate}>
-        <h3 style={{ fontSize: 15, marginBottom: 14 }}>Create New Employee</h3>
-        <div className="form-grid">
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Full Name</label>
-            <input
-              className="input"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. John Doe"
-              required
-            />
+      <div className="login-split">
+        <div className="login-hero">
+          <div className="login-hero-badge">
+            <DriveLogo size={20} />
+            <span>FistoDrive Storage</span>
           </div>
-          <div className="form-group" style={{ marginBottom: 0 }}>
+
+          <div style={{ marginTop: 24 }}>
+            <h1 className="login-hero-title">
+              Centralized Team Drive &amp; Asset Workspace
+            </h1>
+            <p className="login-hero-sub">
+              Access your team folders, preview 3D models and ZIP archives in-browser,
+              and collaborate securely with Google Drive sync.
+            </p>
+
+            <div className="login-feature-list">
+              <div className="login-feature-item">
+                <span className="login-feature-icon">
+                  <Box size={16} />
+                </span>
+                <span>Interactive 3D &amp; ZIP archive previews</span>
+              </div>
+              <div className="login-feature-item">
+                <span className="login-feature-icon">
+                  <Shield size={16} />
+                </span>
+                <span>Role-based folder &amp; download access control</span>
+              </div>
+              <div className="login-feature-item">
+                <span className="login-feature-icon">
+                  <Upload size={16} />
+                </span>
+                <span>Direct drag-and-drop uploads to Google Drive</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="login-hero-footer" style={{ fontSize: 12, color: '#94a3b8' }}>
+            FistoDrive Manager · Internal Workspace
+          </div>
+        </div>
+
+        <form className="login-form-panel" onSubmit={handleSubmit}>
+          <div className="login-form-header">
+            <h2>Welcome back</h2>
+            <p>Sign in with your employee credentials to continue</p>
+          </div>
+
+          <div className="form-group">
             <label>Username</label>
-            <input
-              className="input"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. johndoe"
-              required
-            />
-          </div>
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Password</label>
-            <PasswordInput
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Set password"
-              required
-            />
-          </div>
-          <button className="btn btn-primary" type="submit" disabled={creating}>
-            {creating && <Loader2 size={15} className="spin" />}
-            {creating ? 'Creating...' : 'Create Employee'}
-          </button>
-        </div>
-      </form>
-
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Username</th>
-              <th>Root Folder</th>
-              <th style={{ textAlign: 'right' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {employees.map((emp) => (
-              <tr key={emp.id}>
-                <td style={{ fontWeight: 500 }}>{emp.name}</td>
-                <td>@{emp.username}</td>
-                <td>
-                  <span className="badge">{emp.root_folder}</span>
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <button
-                    className="btn btn-danger-ghost"
-                    disabled={deletingId === emp.id}
-                    onClick={() => handleDelete(emp.id, emp.name)}
-                    title="Delete employee"
-                  >
-                    {deletingId === emp.id ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {employees.length === 0 && (
-              <tr>
-                <td colSpan={4} className="empty-state">
-                  No employees created yet.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-function PermissionsView({ employees, permissions, onRefresh, notify }) {
-  const [targetOwnerId, setTargetOwnerId] = useState('');
-  const [grantedToUserId, setGrantedToUserId] = useState('');
-  const [accessType, setAccessType] = useState('all');
-  const [folderId, setFolderId] = useState('');
-  const [ownerFolders, setOwnerFolders] = useState([]);
-  const [granting, setGranting] = useState(false);
-  const [revokingId, setRevokingId] = useState(null);
-
-  useEffect(() => {
-    if (!targetOwnerId) {
-      setOwnerFolders([]);
-      setFolderId('');
-      return;
-    }
-    api
-      .getOwnerFolders(targetOwnerId)
-      .then((res) => setOwnerFolders(res.folders || []))
-      .catch(() => setOwnerFolders([]));
-  }, [targetOwnerId]);
-
-  async function handleGrant(e) {
-    e.preventDefault();
-    setGranting(true);
-    try {
-      await api.grantPermission({
-        target_owner_id: Number(targetOwnerId),
-        granted_to_user_id: Number(grantedToUserId),
-        access_type: accessType,
-        folder_id: accessType === 'specific' ? Number(folderId) : null,
-      });
-      onRefresh();
-      notify('success', 'Access granted.');
-    } catch (err) {
-      notify('error', err.message);
-    } finally {
-      setGranting(false);
-    }
-  }
-
-  async function handleRevoke(id) {
-    setRevokingId(id);
-    try {
-      await api.revokePermission(id);
-      onRefresh();
-      notify('success', 'Permission revoked.');
-    } catch (err) {
-      notify('error', err.message);
-    } finally {
-      setRevokingId(null);
-    }
-  }
-
-  return (
-    <div>
-      <div className="page-header">
-        <h2 className="page-title">Access Control</h2>
-      </div>
-
-      <form className="card" onSubmit={handleGrant}>
-        <h3 style={{ fontSize: 15, marginBottom: 14 }}>Grant Folder Access</h3>
-        <div className="form-grid">
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Folder Owner</label>
-            <select
-              className="input"
-              value={targetOwnerId}
-              onChange={(e) => setTargetOwnerId(e.target.value)}
-              required
-            >
-              <option value="">Select owner...</option>
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} (@{e.username})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Access Scope</label>
-            <select
-              className="input"
-              value={accessType}
-              onChange={(e) => setAccessType(e.target.value)}
-            >
-              <option value="all">All Folders</option>
-              <option value="specific">Specific Folder</option>
-            </select>
-          </div>
-
-          {accessType === 'specific' && (
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label>Specific Folder</label>
-              <select
+            <div className="input-with-icon">
+              <Users size={16} className="input-leading-icon" />
+              <input
                 className="input"
-                value={folderId}
-                onChange={(e) => setFolderId(e.target.value)}
+                autoFocus
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. FST01223"
                 required
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label>Password</label>
+            <div className="input-with-icon password-wrap">
+              <Lock size={16} className="input-leading-icon" />
+              <input
+                className="input"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                required
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
-                <option value="">Select folder...</option>
-                {ownerFolders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.disk_path}
-                  </option>
-                ))}
-              </select>
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="login-error-box">
+              <AlertCircle size={16} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
             </div>
           )}
 
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Grant To Employee</label>
-            <select
-              className="input"
-              value={grantedToUserId}
-              onChange={(e) => setGrantedToUserId(e.target.value)}
-              required
-            >
-              <option value="">Select recipient...</option>
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} (@{e.username})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <button className="btn btn-primary" type="submit" disabled={granting}>
-            {granting && <Loader2 size={15} className="spin" />}
-            {granting ? 'Granting...' : 'Grant Access'}
+          <button
+            className="btn btn-primary"
+            style={{ width: '100%', height: 42, fontSize: 14, marginTop: 4 }}
+            disabled={loading}
+          >
+            {loading && <Loader2 size={16} className="spin" />}
+            {loading ? 'Signing in...' : 'Sign in to Drive'}
           </button>
-        </div>
-      </form>
-
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Owner</th>
-              <th>Scope</th>
-              <th>Granted To</th>
-              <th style={{ textAlign: 'right' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {permissions.map((p) => (
-              <tr key={p.id}>
-                <td>
-                  {p.target_owner_name} (@{p.target_owner_username})
-                </td>
-                <td>
-                  {p.access_type === 'all' ? (
-                    <span className="badge">All Folders</span>
-                  ) : (
-                    <span className="badge">{p.folder_path}</span>
-                  )}
-                </td>
-                <td>
-                  {p.granted_to_name} (@{p.granted_to_username})
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <button
-                    className="btn btn-danger-ghost"
-                    disabled={revokingId === p.id}
-                    onClick={() => handleRevoke(p.id)}
-                    title="Revoke access"
-                  >
-                    {revokingId === p.id ? <Loader2 size={15} className="spin" /> : <Trash2 size={15} />}
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {permissions.length === 0 && (
-              <tr>
-                <td colSpan={4} className="empty-state">
-                  No shared folder permissions configured.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        </form>
       </div>
     </div>
   );

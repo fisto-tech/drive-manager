@@ -13,7 +13,7 @@ $method = $_SERVER['REQUEST_METHOD'];
 
 if ($method === 'GET') {
     $stmt = $pdo->query(
-        "SELECT u.id, u.name, u.username, u.role, u.root_folder, u.created_at,
+        "SELECT u.id, u.name, u.username, u.role, u.designation, u.root_folder, u.created_at,
                 (SELECT f.id FROM folders f WHERE f.owner_id = u.id AND f.parent_id IS NULL LIMIT 1) AS root_folder_id
          FROM users u
          WHERE u.role = 'employee'
@@ -27,6 +27,7 @@ if ($method === 'POST') {
     $name = trim((string)($input['name'] ?? ''));
     $username = trim((string)($input['username'] ?? ''));
     $password = (string)($input['password'] ?? '');
+    $designation = trim((string)($input['designation'] ?? '')) ?: null;
 
     if ($name === '' || $username === '' || $password === '') {
         jsonResponse(['error' => 'Name, username, and password are required.'], 400);
@@ -48,9 +49,9 @@ if ($method === 'POST') {
     $pdo->beginTransaction();
     try {
         $stmt = $pdo->prepare(
-            "INSERT INTO users (name, username, password_hash, role, root_folder) VALUES (?, ?, ?, 'employee', ?)"
+            "INSERT INTO users (name, username, password_hash, role, designation, root_folder) VALUES (?, ?, ?, 'employee', ?, ?)"
         );
-        $stmt->execute([$name, $username, $passwordHash, $rootFolderName]);
+        $stmt->execute([$name, $username, $passwordHash, $designation, $rootFolderName]);
         $userId = (int)$pdo->lastInsertId();
 
         $gdriveId = null;

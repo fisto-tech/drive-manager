@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/env.php';
+
 function getDb(): PDO
 {
     static $pdo = null;
@@ -9,11 +11,15 @@ function getDb(): PDO
         return $pdo;
     }
 
-    $host = getenv('DB_HOST') ?: 'fist-o.com';
+    $host = getenv('DB_HOST') ?: '';
     $port = getenv('DB_PORT') ?: '3306';
-    $dbName = getenv('DB_NAME') ?: 'fisto_FileManager';
-    $user = getenv('DB_USER') ?: 'fisto_FileManager';
-    $pass = getenv('DB_PASS') ?: 'kTcuXHFYbPpzAKgftCHv';
+    $dbName = getenv('DB_NAME') ?: '';
+    $user = getenv('DB_USER') ?: '';
+    $pass = getenv('DB_PASS') !== false ? (string)getenv('DB_PASS') : '';
+
+    if ($host === '' || $dbName === '' || $user === '') {
+        throw new RuntimeException('Database configuration missing. Set DB_HOST, DB_NAME, DB_USER, and DB_PASS in backend/.env.');
+    }
 
     $dsn = "mysql:host={$host};port={$port};dbname={$dbName};charset=utf8mb4";
     $options = [
@@ -26,4 +32,3 @@ function getDb(): PDO
     $pdo = new PDO($dsn, $user, $pass, $options);
     return $pdo;
 }
-

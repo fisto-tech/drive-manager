@@ -108,7 +108,7 @@ function userCanAccessFolder(PDO $pdo, array $user, int $folderId): ?array
         return $folder;
     }
 
-    if ((int)$folder['owner_id'] === (int)$user['id']) {
+    if ((int)$folder['owner_id'] === (int)$user['id'] || !empty($folder['visible_to_all'])) {
         return $folder;
     }
 

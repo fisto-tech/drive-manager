@@ -2,25 +2,7 @@
 
 declare(strict_types=1);
 
-(function (): void {
-    $envPath = dirname(__DIR__) . '/.env';
-    if (!is_file($envPath)) {
-        return;
-    }
-    foreach (file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
-        $line = trim($line);
-        if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
-            continue;
-        }
-        [$key, $val] = explode('=', $line, 2);
-        $key = trim($key);
-        $val = trim($val, " \t\n\r\0\x0B\"'");
-        if ($key !== '' && getenv($key) === false) {
-            putenv("{$key}={$val}");
-            $_ENV[$key] = $val;
-        }
-    }
-})();
+require_once __DIR__ . '/env.php';
 
 function getGoogleOAuthConfig(): array
 {
@@ -299,7 +281,7 @@ function gdriveDownloadStream(string $token, string $driveId): void
 function gdriveListChildren(string $token, string $parentDriveId): array
 {
     $q = urlencode("'{$parentDriveId}' in parents and trashed = false");
-    $fields = urlencode('files(id,name,mimeType,size,createdTime)');
+    $fields = urlencode('files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink,thumbnailLink)');
     $url = "https://www.googleapis.com/drive/v3/files?q={$q}&fields={$fields}&orderBy=folder,name&pageSize=1000";
 
     $ch = curl_init($url);
@@ -317,6 +299,25 @@ function gdriveListChildren(string $token, string $parentDriveId): array
         return $data['files'] ?? [];
     }
     return [];
+}
+
+function gdriveGetStorageQuota(string $token): ?array
+{
+    $ch = curl_init('https://www.googleapis.com/drive/v3/about?fields=storageQuota');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
+    ]);
+    $resp = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($code >= 200 && $code < 300 && $resp) {
+        $data = json_decode($resp, true);
+        return $data['storageQuota'] ?? null;
+    }
+    return null;
 }
 
 function gdriveInitResumableUpload(string $token, string $fileName, string $mimeType, ?string $parentDriveId, string $origin): ?string
