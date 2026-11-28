@@ -63,6 +63,31 @@ $queries = [
       `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB",
 
+    "CREATE TABLE IF NOT EXISTS `file_permissions` (
+      `id` INT AUTO_INCREMENT PRIMARY KEY,
+      `gdrive_file_id` VARCHAR(128) NOT NULL,
+      `owner_id` INT NOT NULL,
+      `granted_to_user_id` INT NOT NULL,
+      `created_by` INT NOT NULL,
+      `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY `uniq_file_user` (`gdrive_file_id`, `granted_to_user_id`)
+    ) ENGINE=InnoDB",
+
+    "CREATE TABLE IF NOT EXISTS `file_visibility` (
+      `gdrive_file_id` VARCHAR(128) PRIMARY KEY,
+      `visible_to_all` TINYINT(1) NOT NULL DEFAULT 1
+    ) ENGINE=InnoDB",
+
+    "CREATE TABLE IF NOT EXISTS `gdrive_email_shares` (
+      `id` INT AUTO_INCREMENT PRIMARY KEY,
+      `gdrive_id` VARCHAR(128) NOT NULL,
+      `email` VARCHAR(190) NOT NULL,
+      `gdrive_permission_id` VARCHAR(128) DEFAULT NULL,
+      `created_by` INT NOT NULL,
+      `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY `uniq_gdrive_email` (`gdrive_id`, `email`)
+    ) ENGINE=InnoDB",
+
     "INSERT INTO `users` (`name`, `username`, `password_hash`, `role`, `root_folder`)
      SELECT 'Super Admin', 'admin', '\$2y\$10\$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'superadmin', NULL
      WHERE NOT EXISTS (SELECT 1 FROM `users` WHERE `username` = 'admin')",
@@ -77,6 +102,8 @@ $alterQueries = [
     "ALTER TABLE `files` ADD COLUMN IF NOT EXISTS `gdrive_id` VARCHAR(128) DEFAULT NULL",
     "ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `designation` VARCHAR(100) DEFAULT NULL",
     "ALTER TABLE `folders` ADD COLUMN IF NOT EXISTS `visible_to_all` TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE `folders` ADD COLUMN IF NOT EXISTS `public_link` TINYINT(1) NOT NULL DEFAULT 0",
+    "ALTER TABLE `file_visibility` ADD COLUMN IF NOT EXISTS `public_link` TINYINT(1) NOT NULL DEFAULT 0",
 ];
 foreach ($alterQueries as $sql) {
     try {

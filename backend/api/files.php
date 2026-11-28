@@ -17,15 +17,32 @@ if ($method === 'GET' && $action === 'roots') {
     $quota = $token ? gdriveGetStorageQuota($token) : null;
 
     if ($user['role'] === 'superadmin') {
+        $projStmt = $pdo->prepare("SELECT id, name, owner_id, disk_path, gdrive_id, created_at FROM folders WHERE owner_id = ? AND parent_id IS NULL AND name = 'projects' LIMIT 1");
+        $projStmt->execute([$user['id']]);
+        $projectsFolder = $projStmt->fetch();
+        if (!$projectsFolder) {
+            $projGdriveId = $token ? gdriveGetOrCreateProjectsFolder($token) : null;
+            $insProj = $pdo->prepare("INSERT INTO folders (name, parent_id, owner_id, disk_path, gdrive_id, visible_to_all) VALUES ('projects', NULL, ?, 'projects', ?, 0)");
+            $insProj->execute([$user['id'], $projGdriveId]);
+            $projectsFolder = [
+                'id' => (int)$pdo->lastInsertId(),
+                'name' => 'projects',
+                'owner_id' => (int)$user['id'],
+                'disk_path' => 'projects',
+                'gdrive_id' => $projGdriveId,
+            ];
+        }
+
         $stmt = $pdo->query(
             "SELECT f.id, f.name, f.owner_id, f.disk_path, f.gdrive_id, f.created_at, u.name AS owner_name, u.username AS owner_username
              FROM folders f
              JOIN users u ON u.id = f.owner_id
-             WHERE f.parent_id IS NULL
+             WHERE f.parent_id IS NULL AND u.role = 'employee'
              ORDER BY u.name ASC"
         );
         jsonResponse([
             'my_drive' => null,
+            'projects_folder' => $projectsFolder,
             'shared_folders' => $stmt->fetchAll(),
             'storage_quota' => $quota,
         ]);

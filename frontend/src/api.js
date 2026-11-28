@@ -61,6 +61,40 @@ export const api = {
         visible_to_all: visibleToAll,
       }),
     }),
+  getFileAccess: (gdriveFileId) =>
+    request(`/permissions.php?file_access_id=${encodeURIComponent(gdriveFileId)}`),
+  toggleFileVisibility: (gdriveFileId, visibleToAll) =>
+    request('/permissions.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'toggle_file_visible',
+        gdrive_file_id: gdriveFileId,
+        visible_to_all: visibleToAll,
+      }),
+    }),
+  grantFilePermission: (payload) =>
+    request('/permissions.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'grant_file', ...payload }),
+    }),
+  revokeFilePermission: (id) =>
+    request(`/permissions.php?file_perm_id=${id}`, { method: 'DELETE' }),
+  togglePublicLink: (payload) =>
+    request('/permissions.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'toggle_public_link', ...payload }),
+    }),
+  grantEmailAccess: (gdriveId, email) =>
+    request('/permissions.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'grant_email', gdrive_id: gdriveId, email }),
+    }),
+  revokeEmailAccess: (id) =>
+    request(`/permissions.php?email_share_id=${id}`, { method: 'DELETE' }),
   getOwnerFolders: (ownerId) =>
     request(`/permissions.php?owner_id=${ownerId}`),
   grantPermission: (payload) =>

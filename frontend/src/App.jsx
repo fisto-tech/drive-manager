@@ -142,6 +142,7 @@ export default function App() {
 
   // Drive state
   const [myDrive, setMyDrive] = useState(null);
+  const [projectsFolder, setProjectsFolder] = useState(null);
   const [sharedFolders, setSharedFolders] = useState([]);
   const [storageQuota, setStorageQuota] = useState(null);
   const [currentFolderId, setCurrentFolderId] = useState(null);
@@ -244,6 +245,7 @@ export default function App() {
     try {
       const res = await api.getRoots();
       setMyDrive(res.my_drive);
+      setProjectsFolder(res.projects_folder || null);
       setSharedFolders(res.shared_folders || []);
       if (res.storage_quota) {
         setStorageQuota(res.storage_quota);
@@ -599,10 +601,21 @@ export default function App() {
     );
   }
 
-  const rootFolders = [
-    ...(myDrive ? [{ ...myDrive, isMine: true }] : []),
-    ...sharedFolders.map((f) => ({ ...f, isMine: false })),
-  ];
+  const isProjectsView = tab === 'projects';
+
+  const projectRootItems = projectsFolder
+    ? (folderCacheRef.current[projectsFolder.id]?.folders || []).map((f) => ({
+        ...f,
+        isMine: false,
+      }))
+    : [];
+
+  const rootFolders = isProjectsView
+    ? projectRootItems
+    : [
+        ...(myDrive ? [{ ...myDrive, isMine: true }] : []),
+        ...sharedFolders.map((f) => ({ ...f, isMine: false })),
+      ];
 
   const q = searchQuery.trim().toLowerCase();
   const filteredFolders = subfolders.filter((f) =>
@@ -653,10 +666,28 @@ export default function App() {
         <div className="top-nav-tabs">
           <button
             className={`top-nav-tab ${tab === 'drive' ? 'active' : ''}`}
-            onClick={() => setTab('drive')}
+            onClick={() => {
+              setTab('drive');
+              const firstRoot = myDrive?.id || sharedFolders[0]?.id || null;
+              if (firstRoot) {
+                setCurrentFolderId(firstRoot);
+              }
+            }}
           >
             Drive Manager
           </button>
+          {isSuperadmin && projectsFolder && (
+            <button
+              className={`top-nav-tab ${tab === 'projects' ? 'active' : ''}`}
+              onClick={() => {
+                setTab('projects');
+                setCurrentFolderId(projectsFolder.id);
+              }}
+            >
+              <FolderPlus size={14} />
+              Projects
+            </button>
+          )}
           {isSuperadmin && (
             <>
               <button
@@ -679,7 +710,7 @@ export default function App() {
 
         <div className="top-nav-user">
           <span className="user-pill">
-            {user.name} Â· @{user.username}
+            {user.name} &middot; @{user.username}
           </span>
           <button className="signout-btn" onClick={handleLogout}>
             <LogOut size={13} />
@@ -708,7 +739,7 @@ export default function App() {
         ))}
       </div>
 
-      {tab === 'drive' && (
+      {(tab === 'drive' || tab === 'projects') && (
         <>
           {/* Drive Storage Header */}
           <header className="drive-header">
@@ -832,7 +863,7 @@ export default function App() {
             {/* Left Sidebar */}
             <aside className={`drive-sidebar ${mobileSidebarOpen ? 'open' : ''}`}>
               <div className="sidebar-top-row">
-                <span className="sidebar-label">FOLDERS</span>
+                <span className="sidebar-label">{isProjectsView ? 'PROJECTS' : 'FOLDERS'}</span>
                 {!isSuperadmin && (
                   <span className="sidebar-lock-legend" title="Restricted folders">
                     <Lock size={11} /> = No access
@@ -1542,7 +1573,7 @@ export default function App() {
                   onClick={() => {
                     const f = contextMenu.item;
                     setContextMenu(null);
-                    setManageAccessFolder(f);
+                    setManageAccessFolder({ ...f, itemType: 'folder' });
                   }}
                 >
                   <Shield size={15} /> Manage Access
@@ -1647,6 +1678,18 @@ export default function App() {
               >
                 <Pencil size={15} /> Rename
               </button>
+              {isSuperadmin && (
+                <button
+                  className="ctx-item primary"
+                  onClick={() => {
+                    const f = contextMenu.item;
+                    setContextMenu(null);
+                    setManageAccessFolder({ ...f, itemType: 'file' });
+                  }}
+                >
+                  <Shield size={15} /> Manage Access
+                </button>
+              )}
               <button
                 className="ctx-item"
                 onClick={() => {
@@ -1826,6 +1869,7 @@ export default function App() {
         <MoveModal
           target={moveTarget}
           roots={rootFolders}
+          initialFolderId={currentFolderId}
           onClose={() => setMoveTarget(null)}
           onMove={async (targetFolderId) => {
             try {
@@ -1912,22 +1956,39 @@ export default function App() {
   );
 }
 
-function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
+function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpdated, notify }) {
   const [loading, setLoading] = useState(true);
   const [visibleToAll, setVisibleToAll] = useState(false);
+  const [publicLink, setPublicLink] = useState(false);
   const [folderPerms, setFolderPerms] = useState([]);
+  const [emailShares, setEmailShares] = useState([]);
+  const [emailInput, setEmailInput] = useState('');
+  const [sharingEmail, setSharingEmail] = useState(false);
+  const [employeesList, setEmployeesList] = useState(initialEmployees || []);
   const [busyId, setBusyId] = useState(null);
+
+  const isFile = folder.itemType === 'file';
+  const fileKey = folder.gdrive_id || String(folder.id);
+  const gdriveId = folder.gdrive_id || (isFile ? String(folder.id) : '');
 
   useEffect(() => {
     load();
-  }, [folder.id]);
+  }, [folder.id, folder.itemType]);
 
   async function load() {
     setLoading(true);
     try {
-      const res = await api.getFolderAccess(folder.id);
+      const [res, empRes] = await Promise.all([
+        isFile ? api.getFileAccess(fileKey) : api.getFolderAccess(folder.id),
+        employeesList.length === 0 ? api.getEmployees() : Promise.resolve(null),
+      ]);
       setVisibleToAll(Boolean(res.visible_to_all));
+      setPublicLink(Boolean(res.public_link));
       setFolderPerms(res.permissions || []);
+      setEmailShares(res.email_shares || []);
+      if (empRes?.employees) {
+        setEmployeesList(empRes.employees);
+      }
     } catch (err) {
       notify('error', err.message);
     } finally {
@@ -1935,13 +1996,63 @@ function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
     }
   }
 
+  async function handleTogglePublicLink() {
+    const next = !publicLink;
+    setPublicLink(next);
+    try {
+      await api.togglePublicLink({
+        item_type: isFile ? 'file' : 'folder',
+        folder_id: isFile ? 0 : folder.id,
+        gdrive_id: gdriveId,
+        public_link: next,
+      });
+      notify('success', next ? 'Public link enabled (no Gmail required).' : 'Public link disabled.');
+    } catch (err) {
+      setPublicLink(!next);
+      notify('error', err.message);
+    }
+  }
+
+  async function handleShareEmail(e) {
+    e.preventDefault();
+    if (!emailInput.trim() || !gdriveId) return;
+    setSharingEmail(true);
+    try {
+      await api.grantEmailAccess(gdriveId, emailInput.trim());
+      setEmailInput('');
+      await load();
+      notify('success', 'Gmail access granted on Google Drive.');
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setSharingEmail(false);
+    }
+  }
+
+  async function handleRevokeEmail(id) {
+    setBusyId(`e-${id}`);
+    try {
+      await api.revokeEmailAccess(id);
+      await load();
+      notify('success', 'Gmail access revoked.');
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleToggleVisible() {
     const next = !visibleToAll;
     setVisibleToAll(next);
     try {
-      await api.toggleFolderVisibility(folder.id, next);
+      if (isFile) {
+        await api.toggleFileVisibility(fileKey, next);
+      } else {
+        await api.toggleFolderVisibility(folder.id, next);
+      }
       onUpdated();
-      notify('success', next ? 'Folder is now visible to all.' : 'Restricted folder visibility.');
+      notify('success', next ? `${isFile ? 'File' : 'Folder'} is now visible to all.` : 'Restricted visibility.');
     } catch (err) {
       setVisibleToAll(!next);
       notify('error', err.message);
@@ -1951,12 +2062,20 @@ function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
   async function handleGrant(emp) {
     setBusyId(emp.id);
     try {
-      await api.grantPermission({
-        target_owner_id: folder.owner_id,
-        granted_to_user_id: emp.id,
-        access_type: 'specific',
-        folder_id: folder.id,
-      });
+      if (isFile) {
+        await api.grantFilePermission({
+          gdrive_file_id: fileKey,
+          owner_id: folder.owner_id || 0,
+          granted_to_user_id: emp.id,
+        });
+      } else {
+        await api.grantPermission({
+          target_owner_id: folder.owner_id,
+          granted_to_user_id: emp.id,
+          access_type: 'specific',
+          folder_id: folder.id,
+        });
+      }
       await load();
       onUpdated();
       notify('success', `Granted access to ${emp.name}.`);
@@ -1970,7 +2089,11 @@ function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
   async function handleRevoke(permId) {
     setBusyId(permId);
     try {
-      await api.revokePermission(permId);
+      if (isFile) {
+        await api.revokeFilePermission(permId);
+      } else {
+        await api.revokePermission(permId);
+      }
       await load();
       onUpdated();
       notify('success', 'Access revoked.');
@@ -1986,16 +2109,21 @@ function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
     permByUserId[p.granted_to_user_id] = p;
   }
 
-  const eligibleEmployees = employees.filter((e) => Number(e.id) !== Number(folder.owner_id));
+  const eligibleEmployees = employeesList.filter((e) => Number(e.id) !== Number(folder.owner_id));
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 15 }}>Manage Download Access</div>
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Folder : {folder.name}
+          <div className="modal-title-row">
+            <span className="modal-icon-badge blue">
+              <Shield size={16} />
+            </span>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 15 }}>Manage Download &amp; View Access</div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                {isFile ? 'File' : 'Folder'} : {folder.name}
+              </div>
             </div>
           </div>
           <button className="toast-close" onClick={onClose}>
@@ -2029,7 +2157,62 @@ function ManageAccessModal({ folder, employees, onClose, onUpdated, notify }) {
               </div>
 
               <div>
-                <div className="access-section-title">EMPLOYEE ACCESS</div>
+                <div className="access-section-title">PUBLIC LINK (NO GMAIL REQUIRED)</div>
+                <div className="access-visibility-row">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <Link2 size={16} color="#475569" />
+                    Anyone with link can view
+                  </span>
+                  <button
+                    type="button"
+                    className={`toggle-switch ${publicLink ? 'on' : ''}`}
+                    onClick={handleTogglePublicLink}
+                    aria-pressed={publicLink}
+                  >
+                    <span className="toggle-knob" />
+                  </button>
+                </div>
+              </div>
+
+              {gdriveId && (
+                <div>
+                  <div className="access-section-title">GMAIL ACCESS (GOOGLE DRIVE)</div>
+                  <form onSubmit={handleShareEmail} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                    <input
+                      className="input"
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="Enter Gmail address..."
+                      required
+                      style={{ height: 36, fontSize: 13 }}
+                    />
+                    <button className="btn btn-primary" type="submit" disabled={sharingEmail}>
+                      {sharingEmail ? 'Sharing...' : 'Share'}
+                    </button>
+                  </form>
+                  {emailShares.length > 0 && (
+                    <div className="access-list" style={{ maxHeight: 110 }}>
+                      {emailShares.map((es) => (
+                        <div key={es.id} className="access-item-row granted">
+                          <span style={{ fontSize: 12 }}>{es.email}</span>
+                          <button
+                            type="button"
+                            className="btn-revoke"
+                            disabled={busyId === `e-${es.id}`}
+                            onClick={() => handleRevokeEmail(es.id)}
+                          >
+                            Revoke
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <div className="access-section-title">EMPLOYEE ACCESS (IN-APP)</div>
                 <div className="access-list">
                   {eligibleEmployees.length === 0 ? (
                     <div style={{ fontSize: 12, color: '#64748b', padding: 8 }}>
@@ -2123,8 +2306,8 @@ function PasswordInput({ value, onChange, placeholder, required }) {
   );
 }
 
-function MoveModal({ target, roots, onClose, onMove }) {
-  const [browseFolderId, setBrowseFolderId] = useState(roots[0]?.id || null);
+function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
+  const [browseFolderId, setBrowseFolderId] = useState(initialFolderId || roots[0]?.id || null);
   const [subfolders, setSubfolders] = useState([]);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
   const [loading, setLoading] = useState(false);

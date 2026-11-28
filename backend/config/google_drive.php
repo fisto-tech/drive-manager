@@ -139,6 +139,105 @@ function gdriveGetOrCreateRootFolder(string $token, string $name = 'office-drive
     return gdriveCreateFolder($token, $name, null);
 }
 
+function gdriveGetOrCreateProjectsFolder(string $token): ?string
+{
+    $officeId = gdriveGetOrCreateRootFolder($token, 'office-drive-manager');
+    if (!$officeId) {
+        return null;
+    }
+
+    $q = urlencode("'{$officeId}' in parents and mimeType = 'application/vnd.google-apps.folder' and name = 'projects' and trashed = false");
+    $url = "https://www.googleapis.com/drive/v3/files?q={$q}&fields=files(id)&pageSize=1";
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
+    ]);
+    $resp = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($code >= 200 && $code < 300 && $resp) {
+        $data = json_decode($resp, true);
+        if (!empty($data['files'][0]['id'])) {
+            return $data['files'][0]['id'];
+        }
+    }
+
+    return gdriveCreateFolder($token, 'projects', $officeId);
+}
+
+function gdriveShareWithEmail(string $token, string $driveId, string $email, string $role = 'reader'): ?string
+{
+    $ch = curl_init('https://www.googleapis.com/drive/v3/files/' . urlencode($driveId) . '/permissions?sendNotificationEmail=true');
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $token,
+            'Content-Type: application/json',
+        ],
+        CURLOPT_POSTFIELDS => json_encode([
+            'type' => 'user',
+            'role' => $role,
+            'emailAddress' => $email,
+        ]),
+    ]);
+    $resp = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($code >= 200 && $code < 300 && $resp) {
+        $data = json_decode($resp, true);
+        return $data['id'] ?? null;
+    }
+    return null;
+}
+
+function gdriveRemovePermission(string $token, string $driveId, string $permissionId): bool
+{
+    $ch = curl_init('https://www.googleapis.com/drive/v3/files/' . urlencode($driveId) . '/permissions/' . urlencode($permissionId));
+    curl_setopt_array($ch, [
+        CURLOPT_CUSTOMREQUEST => 'DELETE',
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
+    ]);
+    curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return $code >= 200 && $code < 300;
+}
+
+function gdriveSetPublicAccess(string $token, string $driveId, bool $public): bool
+{
+    if ($public) {
+        $ch = curl_init('https://www.googleapis.com/drive/v3/files/' . urlencode($driveId) . '/permissions');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_HTTPHEADER => [
+                'Authorization: Bearer ' . $token,
+                'Content-Type: application/json',
+            ],
+            CURLOPT_POSTFIELDS => json_encode([
+                'type' => 'anyone',
+                'role' => 'reader',
+            ]),
+        ]);
+        curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return $code >= 200 && $code < 300;
+    }
+
+    return gdriveRemovePermission($token, $driveId, 'anyoneWithLink');
+}
+
 function gdriveCreateFolder(string $token, string $name, ?string $parentDriveId = null): ?string
 {
     $meta = [
