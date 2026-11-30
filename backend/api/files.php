@@ -207,7 +207,15 @@ if ($method === 'POST' && $action === 'create_folder') {
     $gdriveId = null;
     $token = getValidGoogleAccessToken($pdo);
     if ($token) {
-        $gdriveId = gdriveCreateFolder($token, $name, $parent['gdrive_id'] ?? null);
+        $parentGdriveId = $parent['gdrive_id'] ?? null;
+        if (empty($parentGdriveId) && $parent['parent_id'] === null && $parent['name'] === 'projects') {
+            $parentGdriveId = gdriveGetOrCreateProjectsFolder($token);
+            if ($parentGdriveId) {
+                $pdo->prepare('UPDATE folders SET gdrive_id = ? WHERE id = ?')
+                    ->execute([$parentGdriveId, (int)$parent['id']]);
+            }
+        }
+        $gdriveId = gdriveCreateFolder($token, $name, $parentGdriveId);
     }
 
     $stmt = $pdo->prepare(
@@ -562,12 +570,30 @@ if ($method === 'POST' && $action === 'copy') {
     jsonResponse(['message' => 'File copied.', 'id' => $newId]);
 }
 
+function canUserDeleteItem(array $user, array $row): bool
+{
+    if ($user['role'] === 'superadmin') {
+        return true;
+    }
+    if ((int)($row['owner_id'] ?? 0) !== (int)$user['id']) {
+        return false;
+    }
+    $createdAt = strtotime((string)($row['created_at'] ?? ''));
+    return $createdAt !== false && (time() - $createdAt) <= 300;
+}
+
 if ($method === 'DELETE' && $action === 'delete_file') {
     $fileId = trim((string)($_GET['file_id'] ?? ''));
     if ($fileId === '') {
         jsonResponse(['error' => 'file_id is required.'], 400);
     }
     if (!ctype_digit($fileId)) {
+        $stmt = $pdo->prepare('SELECT * FROM files WHERE gdrive_id = ? LIMIT 1');
+        $stmt->execute([$fileId]);
+        $file = $stmt->fetch();
+        if ($user['role'] !== 'superadmin' && (!$file || !canUserDeleteItem($user, $file))) {
+            jsonResponse(['error' => 'Delete window (5 minutes) expired or not permitted. Please request deletion from Superadmin.'], 403);
+        }
         $token = getValidGoogleAccessToken($pdo);
         if ($token) {
             gdriveDeleteItem($token, $fileId);
@@ -582,8 +608,8 @@ if ($method === 'DELETE' && $action === 'delete_file') {
     if (!$file) {
         jsonResponse(['error' => 'File not found.'], 404);
     }
-    if ($user['role'] !== 'superadmin' && (int)$file['owner_id'] !== (int)$user['id']) {
-        jsonResponse(['error' => 'Only the owner or superadmin can delete files.'], 403);
+    if (!canUserDeleteItem($user, $file)) {
+        jsonResponse(['error' => 'Delete window (5 minutes) expired or not permitted. Please request deletion from Superadmin.'], 403);
     }
 
     if (!empty($file['gdrive_id'])) {
@@ -608,8 +634,8 @@ if ($method === 'DELETE' && $action === 'delete_folder') {
     if (!$folder || $folder['parent_id'] === null) {
         jsonResponse(['error' => 'Cannot delete root folder or folder not found.'], 400);
     }
-    if ($user['role'] !== 'superadmin' && (int)$folder['owner_id'] !== (int)$user['id']) {
-        jsonResponse(['error' => 'Only the owner or superadmin can delete folders.'], 403);
+    if (!canUserDeleteItem($user, $folder)) {
+        jsonResponse(['error' => 'Delete window (5 minutes) expired or not permitted. Please request deletion from Superadmin.'], 403);
     }
 
     if (!empty($folder['gdrive_id'])) {
@@ -620,6 +646,198 @@ if ($method === 'DELETE' && $action === 'delete_folder') {
     }
     $pdo->prepare('DELETE FROM folders WHERE id = ?')->execute([$folderId]);
     jsonResponse(['message' => 'Folder deleted.']);
+}
+
+if ($method === 'POST' && $action === 'request_delete') {
+    $input = getJsonInput();
+    $itemType = ($input['item_type'] ?? '') === 'folder' ? 'folder' : 'file';
+    $rawId = trim((string)($input['item_id'] ?? ''));
+    $reason = trim((string)($input['reason'] ?? ''));
+
+    if ($rawId === '') {
+        jsonResponse(['error' => 'item_id is required.'], 400);
+    }
+
+    $itemId = 0;
+    $itemName = trim((string)($input['item_name'] ?? ''));
+    $gdriveId = null;
+
+    if (ctype_digit($rawId)) {
+        $itemId = (int)$rawId;
+        if ($itemType === 'folder') {
+            $stmt = $pdo->prepare('SELECT id, name, gdrive_id, parent_id FROM folders WHERE id = ? LIMIT 1');
+            $stmt->execute([$itemId]);
+            $item = $stmt->fetch();
+            if (!$item || $item['parent_id'] === null) {
+                jsonResponse(['error' => 'Folder not found or cannot be deleted.'], 404);
+            }
+        } else {
+            $stmt = $pdo->prepare('SELECT id, name, gdrive_id FROM files WHERE id = ? LIMIT 1');
+            $stmt->execute([$itemId]);
+            $item = $stmt->fetch();
+            if (!$item) {
+                jsonResponse(['error' => 'File not found.'], 404);
+            }
+        }
+        $itemName = $item['name'];
+        $gdriveId = $item['gdrive_id'] ?? null;
+    } else {
+        $gdriveId = $rawId;
+        $table = $itemType === 'folder' ? 'folders' : 'files';
+        $stmt = $pdo->prepare("SELECT id, name FROM {$table} WHERE gdrive_id = ? LIMIT 1");
+        $stmt->execute([$gdriveId]);
+        $item = $stmt->fetch();
+        if ($item) {
+            $itemId = (int)$item['id'];
+            $itemName = $item['name'];
+        } elseif ($itemName === '') {
+            $itemName = $gdriveId;
+        }
+    }
+
+    $dup = $pdo->prepare("SELECT id FROM delete_requests WHERE item_type = ? AND item_id = ? AND COALESCE(gdrive_id, '') = COALESCE(?, '') AND status = 'pending' LIMIT 1");
+    $dup->execute([$itemType, $itemId, $gdriveId]);
+    if ($dup->fetch()) {
+        jsonResponse(['message' => 'A delete request for this item is already pending review.']);
+    }
+
+    $ins = $pdo->prepare(
+        'INSERT INTO delete_requests (item_type, item_id, item_name, gdrive_id, requested_by, reason) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    $ins->execute([$itemType, $itemId, $itemName, $gdriveId, (int)$user['id'], $reason !== '' ? $reason : null]);
+    jsonResponse(['message' => 'Delete request sent to Superadmin for review.']);
+}
+
+if ($method === 'GET' && $action === 'delete_requests') {
+    if ($user['role'] === 'superadmin') {
+        $rows = $pdo->query(
+            "SELECT dr.*, u.name AS requester_name, u.username AS requester_email,
+                    TIMESTAMPDIFF(SECOND, dr.created_at, NOW()) AS age_seconds
+             FROM delete_requests dr
+             LEFT JOIN users u ON u.id = dr.requested_by
+             ORDER BY FIELD(dr.status, 'pending', 'approved', 'rejected'), dr.created_at DESC
+             LIMIT 100"
+        )->fetchAll();
+    } else {
+        $stmt = $pdo->prepare(
+            "SELECT dr.*, u.name AS requester_name, u.username AS requester_email,
+                    TIMESTAMPDIFF(SECOND, dr.created_at, NOW()) AS age_seconds
+             FROM delete_requests dr
+             LEFT JOIN users u ON u.id = dr.requested_by
+             WHERE dr.requested_by = ?
+             ORDER BY FIELD(dr.status, 'pending', 'approved', 'rejected'), dr.created_at DESC
+             LIMIT 100"
+        );
+        $stmt->execute([$user['id']]);
+        $rows = $stmt->fetchAll();
+    }
+    jsonResponse(['requests' => $rows]);
+}
+
+if ($method === 'POST' && $action === 'cancel_delete_request') {
+    $input = getJsonInput();
+    $requestId = (int)($input['request_id'] ?? 0);
+    if ($requestId <= 0) {
+        jsonResponse(['error' => 'Invalid request ID.'], 400);
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT id, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_seconds
+         FROM delete_requests
+         WHERE id = ? AND requested_by = ? AND status = 'pending'
+         LIMIT 1"
+    );
+    $stmt->execute([$requestId, $user['id']]);
+    $req = $stmt->fetch();
+
+    if (!$req) {
+        jsonResponse(['error' => 'Pending request not found.'], 404);
+    }
+    if ((int)$req['age_seconds'] > 30) {
+        jsonResponse(['error' => 'Cancel window (30 seconds) has expired.'], 400);
+    }
+
+    $del = $pdo->prepare("DELETE FROM delete_requests WHERE id = ? AND requested_by = ? AND status = 'pending'");
+    $del->execute([$requestId, $user['id']]);
+
+    jsonResponse(['message' => 'Request cancelled.']);
+}
+
+if ($method === 'POST' && $action === 'review_delete_request') {
+    if ($user['role'] !== 'superadmin') {
+        jsonResponse(['error' => 'Superadmin access required.'], 403);
+    }
+    $input = getJsonInput();
+    $requestId = (int)($input['request_id'] ?? 0);
+    $decision = ($input['decision'] ?? '') === 'approve' ? 'approve' : 'reject';
+
+    $stmt = $pdo->prepare("SELECT * FROM delete_requests WHERE id = ? AND status = 'pending' LIMIT 1");
+    $stmt->execute([$requestId]);
+    $req = $stmt->fetch();
+    if (!$req) {
+        jsonResponse(['error' => 'Pending delete request not found.'], 404);
+    }
+
+    if ($decision === 'approve') {
+        $token = getValidGoogleAccessToken($pdo);
+        if ($req['item_type'] === 'folder') {
+            $fStmt = $pdo->prepare('SELECT * FROM folders WHERE id = ? LIMIT 1');
+            $fStmt->execute([(int)$req['item_id']]);
+            $folder = $fStmt->fetch();
+            if ($folder && $folder['parent_id'] !== null) {
+                if (!empty($folder['gdrive_id']) && $token) {
+                    gdriveDeleteItem($token, $folder['gdrive_id']);
+                }
+                $pdo->prepare('DELETE FROM folders WHERE id = ?')->execute([(int)$folder['id']]);
+            } elseif (!empty($req['gdrive_id'])) {
+                if ($token) {
+                    gdriveDeleteItem($token, $req['gdrive_id']);
+                }
+                $pdo->prepare('DELETE FROM folders WHERE gdrive_id = ? AND parent_id IS NOT NULL')->execute([$req['gdrive_id']]);
+            }
+        } else {
+            $fStmt = $pdo->prepare('SELECT * FROM files WHERE id = ? LIMIT 1');
+            $fStmt->execute([(int)$req['item_id']]);
+            $file = $fStmt->fetch();
+            if ($file) {
+                if (!empty($file['gdrive_id']) && $token) {
+                    gdriveDeleteItem($token, $file['gdrive_id']);
+                }
+                $fullPath = STORAGE_ROOT . DIRECTORY_SEPARATOR . str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file['disk_path']);
+                if (is_file($fullPath)) {
+                    @unlink($fullPath);
+                }
+                $pdo->prepare('DELETE FROM files WHERE id = ?')->execute([(int)$file['id']]);
+            } elseif (!empty($req['gdrive_id'])) {
+                if ($token) {
+                    gdriveDeleteItem($token, $req['gdrive_id']);
+                }
+                $pdo->prepare('DELETE FROM files WHERE gdrive_id = ?')->execute([$req['gdrive_id']]);
+            }
+        }
+        $pdo->prepare("UPDATE delete_requests SET status = 'approved', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?")
+            ->execute([(int)$user['id'], $requestId]);
+        jsonResponse(['message' => 'Delete request approved and item deleted.']);
+    }
+
+    $pdo->prepare("UPDATE delete_requests SET status = 'rejected', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?")
+        ->execute([(int)$user['id'], $requestId]);
+    jsonResponse(['message' => 'Delete request rejected.']);
+}
+
+if ($method === 'POST' && $action === 'delete_delete_requests') {
+    if ($user['role'] !== 'superadmin') {
+        jsonResponse(['error' => 'Superadmin access required.'], 403);
+    }
+    $input = getJsonInput();
+    $ids = array_values(array_filter(array_map('intval', (array)($input['ids'] ?? [])), fn($id) => $id > 0));
+    if (empty($ids)) {
+        jsonResponse(['error' => 'No request IDs provided.'], 400);
+    }
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $pdo->prepare("DELETE FROM delete_requests WHERE id IN ({$placeholders})");
+    $stmt->execute($ids);
+    jsonResponse(['message' => 'Selected requests removed.', 'deleted' => $stmt->rowCount()]);
 }
 
 jsonResponse(['error' => 'Invalid files endpoint.'], 404);

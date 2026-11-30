@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
   Box,
   CheckCircle2,
   ChevronDown,
@@ -111,10 +112,20 @@ function formatBytes(bytes) {
 }
 
 function formatDate(dateStr) {
-  if (!dateStr) return 'â€”';
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return 'â€”';
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  if (!dateStr) return '\u2014';
+  const raw = String(dateStr).trim();
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw)
+    ? raw.replace(' ', 'T') + 'Z'
+    : raw;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return '\u2014';
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 function getFileIcon(mimeType = '', name = '', size = 18) {
@@ -170,6 +181,14 @@ export default function App() {
   const [clipboard, setClipboard] = useState(null); // { mode: 'copy' | 'cut', item: { type, id, name, oldParentGdriveId } }
   const [contextMenu, setContextMenu] = useState(null); // { x, y, type, item, isRoot? }
   const [dialog, setDialog] = useState(null);
+  const [deleteRequests, setDeleteRequests] = useState([]);
+  const [showRequestsModal, setShowRequestsModal] = useState(false);
+  const [requestsSubTab, setRequestsSubTab] = useState('pending');
+  const [requestsPage, setRequestsPage] = useState(1);
+  const [selectedRequestIds, setSelectedRequestIds] = useState([]);
+  const [selectedDriveItems, setSelectedDriveItems] = useState([]);
+  const [deleteProgress, setDeleteProgress] = useState(null);
+  const lastSelectedKeyRef = useRef(null);
   const folderCacheRef = useRef({});
 
   // Admin state
@@ -194,7 +213,7 @@ export default function App() {
 
   function notify(type, message) {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, type, message }]);
+    setToasts((prev) => [...prev.slice(-2), { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
@@ -369,8 +388,12 @@ export default function App() {
     ]);
 
     let successCount = 0;
+    let nextIdx = 0;
+    const concurrency = Math.min(3, entries.length);
     await Promise.all(
-      entries.map(async (entry) => {
+      Array.from({ length: concurrency }, async () => {
+        while (nextIdx < entries.length) {
+          const entry = entries[nextIdx++];
         try {
           await api.uploadFiles(
             destId,
@@ -400,6 +423,7 @@ export default function App() {
           );
           notify('error', `${entry.name}: ${err.message}`);
         }
+        }
       })
     );
 
@@ -410,7 +434,146 @@ export default function App() {
     }
   }
 
-  function handleDeleteFile(fileId, name) {
+  const [requestsFetchedAt, setRequestsFetchedAt] = useState(Date.now());
+  const [requestTick, setRequestTick] = useState(Date.now());
+
+  async function loadDeleteRequests() {
+    if (!user) return;
+    try {
+      const res = await api.getDeleteRequests();
+      setDeleteRequests(res.requests || []);
+      const now = Date.now();
+      setRequestsFetchedAt(now);
+      setRequestTick(now);
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    if (user) {
+      loadDeleteRequests();
+    }
+  }, [user?.id, user?.role]);
+
+  useEffect(() => {
+    if (tab !== 'requests' || user?.role === 'superadmin') return;
+    const hasActiveCancelWindow = deleteRequests.some(
+      (r) => r.status === 'pending' && Number(r.age_seconds ?? 999) + Math.floor((requestTick - requestsFetchedAt) / 1000) < 30
+    );
+    if (!hasActiveCancelWindow) return;
+    const id = setInterval(() => setRequestTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [tab, user?.role, deleteRequests, requestTick, requestsFetchedAt]);
+
+  function canDeleteWithin5Mins(item) {
+    if (user?.role === 'superadmin') return true;
+    if (!item || Number(item.owner_id) !== Number(user.id)) return false;
+    const created = new Date(String(item.created_at || '').replace(' ', 'T')).getTime();
+    return !Number.isNaN(created) && Date.now() - created <= 5 * 60 * 1000;
+  }
+
+  function handleRequestDelete(itemType, itemId, name) {
+    setDialog({
+      mode: 'prompt',
+      title: 'Request Delete Access',
+      message: `"${name}" is past the 5-minute delete window. Send a delete request to Superadmin?`,
+      placeholder: 'Optional reason for deletion...',
+      confirmLabel: 'Send Request',
+      onConfirm: async (reason) => {
+        try {
+          const res = await api.requestDelete(itemType, itemId, reason || '', name);
+          notify('success', res.message || 'Delete request sent to Superadmin.');
+        } catch (err) {
+          notify('error', err.message);
+        }
+      },
+    });
+  }
+
+  function handleDriveItemClick(e, item, itemType) {
+    const key = `${itemType}:${item.id}`;
+    const ordered = [
+      ...filteredFolders.map((f) => ({ key: `folder:${f.id}`, id: f.id, name: f.name, itemType: 'folder', item: f })),
+      ...filteredFiles.map((f) => ({ key: `file:${f.id}`, id: f.id, name: f.name, itemType: 'file', item: f })),
+    ];
+    const currentEntry = ordered.find((x) => x.key === key) || { key, id: item.id, name: item.name, itemType, item };
+
+    if (e.shiftKey && lastSelectedKeyRef.current) {
+      const startIdx = ordered.findIndex((x) => x.key === lastSelectedKeyRef.current);
+      const endIdx = ordered.findIndex((x) => x.key === key);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [from, to] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        setSelectedDriveItems(ordered.slice(from, to + 1));
+        return;
+      }
+    }
+
+    if (e.ctrlKey || e.metaKey) {
+      lastSelectedKeyRef.current = key;
+      setSelectedDriveItems((prev) =>
+        prev.some((x) => x.key === key) ? prev.filter((x) => x.key !== key) : [...prev, currentEntry]
+      );
+      return;
+    }
+
+    lastSelectedKeyRef.current = key;
+    setSelectedDriveItems([currentEntry]);
+  }
+
+  function handleBulkDeleteSelected() {
+    if (selectedDriveItems.length === 0) return;
+    setDialog({
+      mode: 'confirm',
+      title: `Delete ${selectedDriveItems.length} Selected Item(s)`,
+      message: `Are you sure you want to delete / request deletion for ${selectedDriveItems.length} selected item(s)?`,
+      confirmLabel: 'Proceed',
+      danger: true,
+      onConfirm: async () => {
+        let deleted = 0;
+        let requested = 0;
+        const total = selectedDriveItems.length;
+        setDeleteProgress({ done: 0, total, current: '' });
+        for (let i = 0; i < total; i++) {
+          const entry = selectedDriveItems[i];
+          setDeleteProgress({ done: i, total, current: entry.name });
+          try {
+            if (canDeleteWithin5Mins(entry.item)) {
+              if (entry.itemType === 'folder') {
+                await api.deleteFolder(entry.id);
+              } else {
+                await api.deleteFile(entry.id);
+              }
+              deleted++;
+            } else {
+              await api.requestDelete(entry.itemType, entry.id, 'Bulk delete request', entry.name);
+              requested++;
+            }
+          } catch {
+            // continue remaining items
+          }
+          setDeleteProgress({ done: i + 1, total, current: entry.name });
+        }
+        setDeleteProgress(null);
+        setSelectedDriveItems([]);
+        loadFolder(currentFolderId, true);
+        loadRoots();
+        if (deleted > 0 && requested > 0) {
+          notify('success', `Deleted ${deleted} item(s) and sent ${requested} delete request(s).`);
+        } else if (deleted > 0) {
+          notify('success', `Deleted ${deleted} item(s).`);
+        } else if (requested > 0) {
+          notify('success', `Sent ${requested} delete request(s) to Superadmin.`);
+        }
+      },
+    });
+  }
+
+  function handleDeleteFile(fileId, name, item = null) {
+    if (item && !canDeleteWithin5Mins(item)) {
+      handleRequestDelete('file', fileId, name);
+      return;
+    }
     setDialog({
       mode: 'confirm',
       title: 'Delete File',
@@ -431,7 +594,11 @@ export default function App() {
     });
   }
 
-  function handleDeleteFolder(folderId, name) {
+  function handleDeleteFolder(folderId, name, item = null) {
+    if (item && !canDeleteWithin5Mins(item)) {
+      handleRequestDelete('folder', folderId, name);
+      return;
+    }
     setDialog({
       mode: 'confirm',
       title: 'Delete Folder',
@@ -601,7 +768,10 @@ export default function App() {
     );
   }
 
-  const isProjectsView = tab === 'projects';
+  const isInsideProjects = Boolean(
+    projectsFolder && (currentFolderId === projectsFolder.id || breadcrumbs[0]?.id === projectsFolder.id)
+  );
+  const isProjectsView = tab === 'projects' || (tab === 'drive' && isInsideProjects);
 
   const projectRootItems = projectsFolder
     ? (folderCacheRef.current[projectsFolder.id]?.folders || []).map((f) => ({
@@ -632,6 +802,7 @@ export default function App() {
   const quotaPct = quotaLimit > 0 ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100)) : 0;
 
   const isSuperadmin = user.role === 'superadmin';
+  const pendingDeleteCount = deleteRequests.filter((r) => r.status === 'pending').length;
 
   return (
     <div className="drive-shell">
@@ -706,6 +877,33 @@ export default function App() {
               </button>
             </>
           )}
+          <button
+            className={`top-nav-tab ${tab === 'requests' ? 'active' : ''}`}
+            onClick={() => {
+              loadDeleteRequests();
+              setTab('requests');
+            }}
+            style={{ position: 'relative' }}
+            title="Delete Requests"
+          >
+            <Bell size={14} />
+            {isSuperadmin ? 'Requests' : 'My Requests'}
+            {pendingDeleteCount > 0 && (
+              <span
+                style={{
+                  marginLeft: 6,
+                  background: '#ef4444',
+                  color: '#fff',
+                  borderRadius: 999,
+                  padding: '1px 6px',
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+              >
+                {pendingDeleteCount}
+              </span>
+            )}
+          </button>
         </div>
 
         <div className="top-nav-user">
@@ -882,7 +1080,7 @@ export default function App() {
                 ) : rootFolders.length === 0 ? (
                   <div style={{ padding: 16, fontSize: 12, color: '#64748b' }}>
                     No folders available.
-                  </div>
+                    </div>
                 ) : (
                   rootFolders.map((rf) => {
                     const isActive =
@@ -945,7 +1143,7 @@ export default function App() {
 
                 <div className="folder-stats-line">
                   Folder: {totalVisibleItems} items (
-                  {currentTotalBytes > 0 ? formatBytes(currentTotalBytes) : 'â€”'})
+                  {currentTotalBytes > 0 ? formatBytes(currentTotalBytes) : '\u2014'})
                 </div>
 
                 {currentFolderId && (
@@ -999,7 +1197,9 @@ export default function App() {
                       <Clipboard size={13} /> Paste &ldquo;{clipboard.item.name}&rdquo;
                     </button>
                   )}
-                  <span className="items-count">{totalVisibleItems} items</span>
+                  <span className="items-count">
+                    {totalVisibleItems} items{currentTotalBytes > 0 ? ` · ${formatBytes(currentTotalBytes)}` : ''}
+                  </span>
                 </div>
               </div>
 
@@ -1085,16 +1285,72 @@ export default function App() {
                     {searchQuery ? 'No matching items in this folder.' : 'This folder is empty.'}
                   </div>
                 ) : viewMode === 'grid' ? (
-                  <div className="drive-grid">
+                  <>
+                    {(selectedDriveItems.length > 1 || deleteProgress) && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          background: '#eff6ff',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: 10,
+                          padding: '10px 14px',
+                          marginBottom: 12,
+                          fontSize: 13,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span style={{ fontWeight: 600, color: '#1e40af' }}>
+                            {deleteProgress
+                              ? `Deleting ${deleteProgress.done} / ${deleteProgress.total}${deleteProgress.current ? ` — ${deleteProgress.current}` : ''}`
+                              : `${selectedDriveItems.length} items selected (Shift+Click range / Ctrl+Click toggle)`}
+                          </span>
+                          {!deleteProgress && (
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              <button
+                                className="btn btn-primary"
+                                style={{ background: '#dc2626', borderColor: '#dc2626', padding: '5px 12px', fontSize: 12 }}
+                                onClick={handleBulkDeleteSelected}
+                              >
+                                Delete Selected ({selectedDriveItems.length})
+                              </button>
+                              <button
+                                className="btn btn-secondary"
+                                style={{ padding: '5px 10px', fontSize: 12 }}
+                                onClick={() => setSelectedDriveItems([])}
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        {deleteProgress && (
+                          <div style={{ width: '100%', height: 6, background: '#dbeafe', borderRadius: 999, overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                width: `${Math.round((deleteProgress.done / Math.max(1, deleteProgress.total)) * 100)}%`,
+                                height: '100%',
+                                background: '#dc2626',
+                                transition: 'width 0.2s ease',
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="drive-grid">
                     {filteredFolders.map((folder) => {
                       const key = `d-${folder.id}`;
+                      const isMultiSelected = selectedDriveItems.some((x) => x.key === `folder:${folder.id}`);
                       return (
                         <div
                           key={key}
-                          className={`drive-card ${selectedKey === key ? 'selected' : ''}`}
+                          className={`drive-card ${selectedKey === key || isMultiSelected ? 'selected' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedKey(key);
+                            handleDriveItemClick(e, folder, 'folder');
                           }}
                           onDoubleClick={() => setCurrentFolderId(folder.id)}
                           onContextMenu={(e) =>
@@ -1128,16 +1384,18 @@ export default function App() {
 
                     {filteredFiles.map((file) => {
                       const key = `f-${file.id}`;
+                      const isMultiSelected = selectedDriveItems.some((x) => x.key === `file:${file.id}`);
                       const isImage =
                         (file.mime_type || '').startsWith('image/') ||
                         /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
                       return (
                         <div
                           key={key}
-                          className={`drive-card ${selectedKey === key ? 'selected' : ''}`}
+                          className={`drive-card ${selectedKey === key || isMultiSelected ? 'selected' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedKey(key);
+                            handleDriveItemClick(e, file, 'file');
                           }}
                           onDoubleClick={() => setPreviewFile(file)}
                           onContextMenu={(e) =>
@@ -1176,7 +1434,8 @@ export default function App() {
                         </div>
                       );
                     })}
-                  </div>
+                    </div>
+                  </>
                 ) : (
                   <table className="drive-list-table">
                     <thead>
@@ -1375,7 +1634,7 @@ export default function App() {
                         target="_blank"
                         rel="noreferrer"
                       >
-                        Open â†—
+                        Open {'\u2197'}
                       </a>
                     </div>
                   )}
@@ -1607,7 +1866,7 @@ export default function App() {
                     onClick={() => {
                       const f = contextMenu.item;
                       setContextMenu(null);
-                      handleDeleteFolder(f.id, f.name);
+                      handleDeleteFolder(f.id, f.name, f);
                     }}
                   >
                     <Trash2 size={15} /> Delete
@@ -1716,7 +1975,7 @@ export default function App() {
                 onClick={() => {
                   const f = contextMenu.item;
                   setContextMenu(null);
-                  handleDeleteFile(f.id, f.name);
+                  handleDeleteFile(f.id, f.name, f);
                 }}
               >
                 <Trash2 size={15} /> Delete
@@ -1890,6 +2149,349 @@ export default function App() {
       )}
 
       {/* Prompt / Confirm Dialog */}
+      {tab === 'requests' && (
+        <div style={{ padding: '28px 36px', maxWidth: 1200, margin: '0 auto', width: '100%' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#0f172a' }}>
+                {isSuperadmin ? 'Delete Requests' : 'My Delete Requests'}
+              </h2>
+              <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
+                {isSuperadmin
+                  ? 'Review employee requests to delete files or folders past the 5-minute window'
+                  : 'Track your delete request history and cancel pending requests within 30 seconds'}
+              </p>
+            </div>
+            <button className="btn btn-secondary" onClick={loadDeleteRequests}>Refresh</button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 16, marginBottom: 20 }}>
+            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '16px 20px' }}>
+              <div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>{deleteRequests.length}</div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>Total Requests</div>
+            </div>
+            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '16px 20px' }}>
+              <div style={{ fontSize: 22, fontWeight: 700, color: '#b45309' }}>{pendingDeleteCount}</div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>Pending Review</div>
+            </div>
+            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '16px 20px' }}>
+              <div style={{ fontSize: 22, fontWeight: 700, color: '#15803d' }}>
+                {deleteRequests.filter((r) => r.status === 'approved').length}
+              </div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>Approved</div>
+            </div>
+            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '16px 20px' }}>
+              <div style={{ fontSize: 22, fontWeight: 700, color: '#b91c1c' }}>
+                {deleteRequests.filter((r) => r.status === 'rejected').length}
+              </div>
+              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>Rejected</div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                className={`btn ${requestsSubTab === 'pending' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  setRequestsSubTab('pending');
+                  setRequestsPage(1);
+                  setSelectedRequestIds([]);
+                }}
+              >
+                Pending ({pendingDeleteCount})
+              </button>
+              <button
+                className={`btn ${requestsSubTab === 'closed' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  setRequestsSubTab('closed');
+                  setRequestsPage(1);
+                  setSelectedRequestIds([]);
+                }}
+              >
+                Closed ({deleteRequests.length - pendingDeleteCount})
+              </button>
+            </div>
+            {isSuperadmin && selectedRequestIds.length > 0 && (
+              <button
+                className="btn btn-primary"
+                style={{ background: '#dc2626', borderColor: '#dc2626' }}
+                onClick={() => {
+                  setDialog({
+                    mode: 'confirm',
+                    title: 'Remove Selected Requests',
+                    message: `Remove ${selectedRequestIds.length} selected request(s) without approving or rejecting them?`,
+                    confirmLabel: 'Remove',
+                    danger: true,
+                    onConfirm: async () => {
+                      try {
+                        await api.deleteDeleteRequests(selectedRequestIds);
+                        setSelectedRequestIds([]);
+                        notify('success', 'Selected requests removed.');
+                        loadDeleteRequests();
+                      } catch (err) {
+                        notify('error', err.message);
+                      }
+                    },
+                  });
+                }}
+              >
+                Delete Selected ({selectedRequestIds.length})
+              </button>
+            )}
+          </div>
+
+          {(() => {
+            const pageSize = 10;
+            const filtered = deleteRequests.filter((r) =>
+              requestsSubTab === 'pending' ? r.status === 'pending' : r.status !== 'pending'
+            );
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            const safePage = Math.min(requestsPage, totalPages);
+            const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+            const allPageSelected = paged.length > 0 && paged.every((r) => selectedRequestIds.includes(r.id));
+
+            return (
+              <>
+                <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b', fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        {isSuperadmin && (
+                          <th style={{ padding: '12px 12px 12px 16px', width: 36 }}>
+                            <input
+                              type="checkbox"
+                              checked={allPageSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedRequestIds((prev) => Array.from(new Set([...prev, ...paged.map((r) => r.id)])));
+                                } else {
+                                  const pageIds = new Set(paged.map((r) => r.id));
+                                  setSelectedRequestIds((prev) => prev.filter((id) => !pageIds.has(id)));
+                                }
+                              }}
+                            />
+                          </th>
+                        )}
+                        <th style={{ padding: '12px 16px' }}>Item</th>
+                        <th style={{ padding: '12px 16px' }}>Requested By</th>
+                        <th style={{ padding: '12px 16px' }}>Reason</th>
+                        <th style={{ padding: '12px 16px' }}>Status</th>
+                        <th style={{ padding: '12px 16px' }}>Requested On</th>
+                        <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paged.length === 0 ? (
+                        <tr>
+                          <td colSpan={isSuperadmin ? 7 : 6} style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>
+                            No {requestsSubTab} delete requests.
+                          </td>
+                        </tr>
+                      ) : (
+                        paged.map((req) => (
+                    <tr key={req.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      {isSuperadmin && (
+                        <td style={{ padding: '12px 12px 12px 16px' }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedRequestIds.includes(req.id)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedRequestIds((prev) => [...prev, req.id]);
+                              } else {
+                                setSelectedRequestIds((prev) => prev.filter((id) => id !== req.id));
+                              }
+                            }}
+                          />
+                        </td>
+                      )}
+                      <td style={{ padding: '12px 16px', fontWeight: 600, color: '#0f172a' }}>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            padding: '2px 6px',
+                            borderRadius: 5,
+                            background: '#e2e8f0',
+                            color: '#334155',
+                            marginRight: 8,
+                          }}
+                        >
+                          {req.item_type}
+                        </span>
+                        {req.item_name}
+                      </td>
+                      <td style={{ padding: '12px 16px', color: '#334155' }}>
+                        {req.requester_name || req.requester_email || `User #${req.requested_by}`}
+                      </td>
+                      <td style={{ padding: '12px 16px', color: '#64748b' }}>
+                        {req.reason || '—'}
+                      </td>
+                      <td style={{ padding: '12px 16px' }}>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            textTransform: 'capitalize',
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background:
+                              req.status === 'approved'
+                                ? '#dcfce7'
+                                : req.status === 'rejected'
+                                  ? '#fee2e2'
+                                  : '#fef3c7',
+                            color:
+                              req.status === 'approved'
+                                ? '#15803d'
+                                : req.status === 'rejected'
+                                  ? '#b91c1c'
+                                  : '#b45309',
+                          }}
+                        >
+                          {req.status}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 16px', color: '#64748b', whiteSpace: 'nowrap' }}>
+                        {formatDate(req.created_at)}
+                      </td>
+                      <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {isSuperadmin ? (
+                          <div style={{ display: 'inline-flex', gap: 8 }}>
+                            {req.status === 'pending' && (
+                            <>
+                              <button
+                                className="btn btn-primary"
+                                style={{ background: '#dc2626', borderColor: '#dc2626', padding: '5px 10px', fontSize: 12 }}
+                                onClick={() => {
+                                  setDialog({
+                                    mode: 'confirm',
+                                    title: 'Approve & Delete',
+                                    message: `Are you sure you want to permanently delete "${req.item_name}"?`,
+                                    confirmLabel: 'Approve & Delete',
+                                    danger: true,
+                                    onConfirm: async () => {
+                                      try {
+                                        await api.reviewDeleteRequest(req.id, 'approve');
+                                        notify('success', 'Request approved and item deleted.');
+                                        loadDeleteRequests();
+                                        loadFolder(currentFolderId, true);
+                                        loadRoots();
+                                      } catch (err) {
+                                        notify('error', err.message);
+                                      }
+                                    },
+                                  });
+                                }}
+                              >
+                                Approve & Delete
+                              </button>
+                              <button
+                                className="btn btn-secondary"
+                                style={{ padding: '5px 10px', fontSize: 12 }}
+                                onClick={async () => {
+                                  try {
+                                    await api.reviewDeleteRequest(req.id, 'reject');
+                                    notify('success', 'Request rejected.');
+                                    loadDeleteRequests();
+                                  } catch (err) {
+                                    notify('error', err.message);
+                                  }
+                                }}
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          <button
+                            className="btn btn-secondary"
+                            style={{ padding: '5px 10px', fontSize: 12, color: '#dc2626' }}
+                            onClick={() => {
+                              setDialog({
+                                mode: 'confirm',
+                                title: 'Remove Request',
+                                message: `Remove this request for "${req.item_name}" without approving or rejecting?`,
+                                confirmLabel: 'Remove',
+                                danger: true,
+                                onConfirm: async () => {
+                                  try {
+                                    await api.deleteDeleteRequests([req.id]);
+                                    setSelectedRequestIds((prev) => prev.filter((id) => id !== req.id));
+                                    notify('success', 'Request removed.');
+                                    loadDeleteRequests();
+                                  } catch (err) {
+                                    notify('error', err.message);
+                                  }
+                                },
+                              });
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                        ) : (() => {
+                          const remaining =
+                            req.status === 'pending'
+                              ? Math.max(0, 30 - (Number(req.age_seconds ?? 999) + Math.floor((requestTick - requestsFetchedAt) / 1000)))
+                              : 0;
+                          if (remaining <= 0) {
+                            return <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>;
+                          }
+                          return (
+                            <button
+                              className="btn btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: 12, color: '#dc2626', borderColor: '#fecaca' }}
+                              onClick={async () => {
+                                try {
+                                  await api.cancelDeleteRequest(req.id);
+                                  notify('success', 'Request cancelled.');
+                                  loadDeleteRequests();
+                                } catch (err) {
+                                  notify('error', err.message);
+                                  loadDeleteRequests();
+                                }
+                              }}
+                            >
+                              Cancel ({remaining}s)
+                            </button>
+                          );
+                        })()}
+                      </td>
+                    </tr>
+                  ))
+                )}
+                    </tbody>
+                  </table>
+                </div>
+                {totalPages > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, fontSize: 13, color: '#64748b' }}>
+                    <span>
+                      Page {safePage} of {totalPages} ({filtered.length} {requestsSubTab})
+                    </span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        className="btn btn-secondary"
+                        disabled={safePage <= 1}
+                        onClick={() => setRequestsPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </button>
+                      <button
+                        className="btn btn-secondary"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setRequestsPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
       {dialog && (
         <div className="modal-backdrop" onClick={() => setDialog(null)}>
           <form

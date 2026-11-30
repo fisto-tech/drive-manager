@@ -197,5 +197,26 @@ export const api = {
   getGoogleConnectUrl: () => request('/google_auth.php?action=connect'),
   disconnectGoogle: () =>
     request('/google_auth.php?action=disconnect', { method: 'POST' }),
+  requestDelete: (itemType, itemId, reason = '', itemName = '') =>
+    request('/files.php?action=request_delete', {
+      method: 'POST',
+      body: JSON.stringify({ item_type: itemType, item_id: itemId, reason, item_name: itemName }),
+    }),
+  getDeleteRequests: () => request('/files.php?action=delete_requests'),
+  reviewDeleteRequest: (requestId, decision) =>
+    request('/files.php?action=review_delete_request', {
+      method: 'POST',
+      body: JSON.stringify({ request_id: requestId, decision }),
+    }),
+  cancelDeleteRequest: (requestId) =>
+    request('/files.php?action=cancel_delete_request', {
+      method: 'POST',
+      body: JSON.stringify({ request_id: requestId }),
+    }),
+  deleteDeleteRequests: (ids) =>
+    request('/files.php?action=delete_delete_requests', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
 };
 

@@ -79,6 +79,7 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
   const [creating, setCreating] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [empStatus, setEmpStatus] = useState('active');
 
   function openEditModal(emp) {
     setEditEmp(emp);
@@ -87,6 +88,7 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
     setDesignation(emp.designation || '');
     setPassword('');
     setRenameFolder(false);
+    setEmpStatus(emp.status === 'inactive' ? 'inactive' : 'active');
   }
 
   async function handleUpdate(e) {
@@ -98,6 +100,7 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
         name,
         username,
         designation,
+        status: empStatus,
         password,
         rename_folder: renameFolder,
       });
@@ -228,6 +231,8 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
               <th>Employee</th>
               <th>Designation</th>
               <th>Workspace Folder</th>
+              <th>Storage Used</th>
+              <th>Status</th>
               <th>Created</th>
               <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
@@ -260,6 +265,50 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
                     <Folder size={13} color="#eab308" />
                     {emp.root_folder}
                   </span>
+                </td>
+                <td style={{ color: 'var(--text-secondary)', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                  {(() => {
+                    const b = Number(emp.storage_used || 0);
+                    if (!b) return '0 B';
+                    const k = 1024;
+                    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+                    const i = Math.floor(Math.log(b) / Math.log(k));
+                    return `${parseFloat((b / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+                  })()}
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextStatus = emp.status === 'inactive' ? 'active' : 'inactive';
+                      try {
+                        await api.updateEmployee({
+                          id: emp.id,
+                          name: emp.name,
+                          username: emp.username,
+                          designation: emp.designation || '',
+                          status: nextStatus,
+                        });
+                        notify('success', `${emp.name} is now ${nextStatus}.`);
+                        onReload();
+                      } catch (err) {
+                        notify('error', err.message);
+                      }
+                    }}
+                    title="Click to toggle Active / Inactive"
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      border: 'none',
+                      cursor: 'pointer',
+                      background: emp.status === 'inactive' ? '#fee2e2' : '#dcfce7',
+                      color: emp.status === 'inactive' ? '#b91c1c' : '#15803d',
+                    }}
+                  >
+                    {emp.status === 'inactive' ? 'Inactive' : 'Active'}
+                  </button>
                 </td>
                 <td style={{ color: 'var(--text-muted)' }}>{formatDate(emp.created_at)}</td>
                 <td style={{ textAlign: 'right' }}>
@@ -474,6 +523,28 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter new password"
                 />
+              </div>
+              <div className="field-group" style={{ marginBottom: 14 }}>
+                <label className="field-label" style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500 }}>
+                  Status
+                </label>
+                <select
+                  value={empStatus}
+                  onChange={(e) => setEmpStatus(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 14,
+                    background: '#fff',
+                    color: '#0f172a',
+                    outline: 'none',
+                  }}
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
               </div>
               <label
                 style={{

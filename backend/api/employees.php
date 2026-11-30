@@ -13,8 +13,9 @@ $method = $_SERVER['REQUEST_METHOD'];
 
 if ($method === 'GET') {
     $stmt = $pdo->query(
-        "SELECT u.id, u.name, u.username, u.role, u.designation, u.root_folder, u.created_at,
-                (SELECT f.id FROM folders f WHERE f.owner_id = u.id AND f.parent_id IS NULL LIMIT 1) AS root_folder_id
+        "SELECT u.id, u.name, u.username, u.role, u.designation, u.root_folder, u.status, u.created_at,
+                (SELECT f.id FROM folders f WHERE f.owner_id = u.id AND f.parent_id IS NULL LIMIT 1) AS root_folder_id,
+                COALESCE((SELECT SUM(fl.size_bytes) FROM files fl WHERE fl.owner_id = u.id), 0) AS storage_used
          FROM users u
          WHERE u.role = 'employee'
          ORDER BY u.created_at DESC"
@@ -113,17 +114,18 @@ if ($method === 'PUT') {
 
     $pdo->beginTransaction();
     try {
+        $status = ($input['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active';
         if ($password !== '') {
             $hash = password_hash($password, PASSWORD_BCRYPT);
             $stmt = $pdo->prepare(
-                "UPDATE users SET name = ?, username = ?, designation = ?, password_hash = ? WHERE id = ? AND role = 'employee'"
+                "UPDATE users SET name = ?, username = ?, designation = ?, status = ?, password_hash = ? WHERE id = ? AND role = 'employee'"
             );
-            $stmt->execute([$name, $username, $designation, $hash, $id]);
+            $stmt->execute([$name, $username, $designation, $status, $hash, $id]);
         } else {
             $stmt = $pdo->prepare(
-                "UPDATE users SET name = ?, username = ?, designation = ? WHERE id = ? AND role = 'employee'"
+                "UPDATE users SET name = ?, username = ?, designation = ?, status = ? WHERE id = ? AND role = 'employee'"
             );
-            $stmt->execute([$name, $username, $designation, $id]);
+            $stmt->execute([$name, $username, $designation, $status, $id]);
         }
 
         if ($renameFolder) {

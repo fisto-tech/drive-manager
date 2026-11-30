@@ -77,10 +77,10 @@ function exchangeGoogleCode(PDO $pdo, string $code): array
     return $tokenData;
 }
 
-function getValidGoogleAccessToken(PDO $pdo): ?string
+function getValidGoogleAccessToken(PDO $pdo, bool $forceRefresh = false): ?string
 {
     $row = $pdo->query('SELECT * FROM google_tokens ORDER BY id DESC LIMIT 1')->fetch();
-    if ($row && strtotime($row['expires_at']) > time()) {
+    if (!$forceRefresh && $row && strtotime($row['expires_at']) > time()) {
         return $row['access_token'];
     }
 
