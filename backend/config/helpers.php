@@ -140,6 +140,19 @@ function userCanAccessFolder(PDO $pdo, array $user, int $folderId): ?array
         $currentId = $parentId !== false && $parentId !== null ? (int)$parentId : null;
     }
 
+    // Check if user has a specific grant on a direct child of this folder
+    $childGrant = $pdo->prepare(
+        "SELECT 1 FROM folder_permissions fp
+         JOIN folders cf ON cf.id = fp.folder_id
+         WHERE fp.granted_to_user_id = ? AND fp.access_type = 'specific' AND cf.parent_id = ?
+         LIMIT 1"
+    );
+    $childGrant->execute([$user['id'], $folderId]);
+    if ($childGrant->fetch()) {
+        $folder['_partial_parent'] = true;
+        return $folder;
+    }
+
     return null;
 }
 

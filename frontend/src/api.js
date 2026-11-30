@@ -174,6 +174,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type, id, name }),
     }),
+  createFile: (folderId, name, content = '') =>
+    request('/files.php?action=create_file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder_id: folderId, name, content }),
+    }),
+  updateFileContent: (fileId, content) =>
+    request('/files.php?action=update_content', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId, content }),
+    }),
   moveItem: (type, id, targetFolderId, oldParentGdriveId = null) =>
     request('/files.php?action=move', {
       method: 'POST',

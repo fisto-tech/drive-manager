@@ -468,8 +468,12 @@ function ThreeViewer({ url, fileName }) {
   );
 }
 
-function TextViewer({ url }) {
+function TextViewer({ url, fileId = null, onSaved = null }) {
   const [content, setContent] = useState('');
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -500,15 +504,102 @@ function TextViewer({ url }) {
 
   if (loading) {
     return (
-      <div style={{ padding: 40, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-        <Loader2 size={20} className="spin" /> Loading content...
+      <div
+        style={{
+          padding: 40,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 8,
+          color: '#64748b',
+          fontSize: 13,
+        }}
+      >
+        <Loader2 size={20} className="spin" />
+        <span>Loading content...</span>
       </div>
     );
   }
   if (error) {
     return <div style={{ color: '#dc2626', fontSize: 13 }}>{error}</div>;
   }
+
+  const handleSave = async () => {
+    if (!fileId) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await api.updateFileContent(fileId, draft);
+      setContent(draft);
+      setEditing(false);
+      onSaved?.();
+    } catch (err) {
+      setSaveError(err.message || 'Failed to save file.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 12, color: '#64748b' }}>Editing text file</span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              className="btn btn-outline"
+              onClick={() => {
+                setEditing(false);
+                setSaveError('');
+              }}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+        {saveError && <div style={{ color: '#dc2626', fontSize: 12 }}>{saveError}</div>}
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          style={{
+            width: '100%',
+            minHeight: 220,
+            height: '50vh',
+            maxHeight: '55vh',
+            padding: 14,
+            borderRadius: 8,
+            border: '1px solid var(--border)',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+            fontSize: 13,
+            lineHeight: 1.5,
+            resize: 'vertical',
+            outline: 'none',
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
+    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {fileId && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            className="btn btn-outline"
+            onClick={() => {
+              setDraft(content);
+              setSaveError('');
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        </div>
+      )}
     <pre
       style={{
         width: '100%',
@@ -526,6 +617,7 @@ function TextViewer({ url }) {
     >
       {content}
     </pre>
+    </div>
   );
 }
 
@@ -625,6 +717,66 @@ function ZipViewer({ url }) {
 
   if (error) {
     return <div style={{ color: '#dc2626', fontSize: 13 }}>{error}</div>;
+  }
+
+  const handleSave = async () => {
+    if (!fileId) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await api.updateFileContent(fileId, draft);
+      setContent(draft);
+      setEditing(false);
+      onSaved?.();
+    } catch (err) {
+      setSaveError(err.message || 'Failed to save file.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 12, color: '#64748b' }}>Editing text file</span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              className="btn btn-outline"
+              onClick={() => {
+                setEditing(false);
+                setSaveError('');
+              }}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+        {saveError && <div style={{ color: '#dc2626', fontSize: 12 }}>{saveError}</div>}
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          style={{
+            width: '100%',
+            minHeight: 220,
+            height: '50vh',
+            maxHeight: '55vh',
+            padding: 14,
+            borderRadius: 8,
+            border: '1px solid var(--border)',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+            fontSize: 13,
+            lineHeight: 1.5,
+            resize: 'vertical',
+            outline: 'none',
+          }}
+        />
+      </div>
+    );
   }
 
   if (activeEntry) {
@@ -784,7 +936,7 @@ function ZipViewer({ url }) {
   );
 }
 
-export default function FilePreviewModal({ file, onClose }) {
+export default function FilePreviewModal({ file, onClose, onSaved }) {
   if (!file) return null;
 
   const previewUrl = api.getPreviewUrl(file.id, file.name, file.mime_type);
@@ -837,7 +989,7 @@ export default function FilePreviewModal({ file, onClose }) {
           ) : kind === 'audio' ? (
             <audio src={previewUrl} controls style={{ width: '100%', maxWidth: 480 }} />
           ) : kind === 'text' ? (
-            <TextViewer url={previewUrl} />
+            <TextViewer url={previewUrl} fileId={file.id} onSaved={onSaved} />
           ) : (
             <div style={{ textAlign: 'center', color: '#64748b' }}>
               <p style={{ marginBottom: 14 }}>Preview not available for this file type.</p>

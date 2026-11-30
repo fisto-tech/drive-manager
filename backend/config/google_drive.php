@@ -482,3 +482,23 @@ function gdriveInitResumableUpload(string $token, string $fileName, string $mime
     return null;
 }
 
+function gdriveUpdateFileContent(string $token, string $driveId, string $content, string $mimeType = 'text/plain'): bool
+{
+    $ch = curl_init("https://www.googleapis.com/upload/drive/v3/files/{$driveId}?uploadType=media");
+    curl_setopt_array($ch, [
+        CURLOPT_CUSTOMREQUEST => 'PATCH',
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $token,
+            'Content-Type: ' . ($mimeType ?: 'text/plain') . '; charset=UTF-8',
+            'Content-Length: ' . strlen($content),
+        ],
+        CURLOPT_POSTFIELDS => $content,
+    ]);
+    curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return $code >= 200 && $code < 300;
+}
+

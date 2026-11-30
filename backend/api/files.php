@@ -75,10 +75,17 @@ if ($method === 'GET' && $action === 'roots') {
 
     // 2. 'specific' access grants -> show the specific folder
     $specStmt = $pdo->prepare(
-        "SELECT f.id, f.name, f.owner_id, f.disk_path, f.gdrive_id, f.created_at, u.name AS owner_name, u.username AS owner_username
+        "SELECT COALESCE(CASE WHEN pf.parent_id IS NOT NULL THEN pf.id END, f.id) AS id,
+                COALESCE(CASE WHEN pf.parent_id IS NOT NULL THEN pf.name END, f.name) AS name,
+                COALESCE(CASE WHEN pf.parent_id IS NOT NULL THEN pf.owner_id END, f.owner_id) AS owner_id,
+                COALESCE(CASE WHEN pf.parent_id IS NOT NULL THEN pf.disk_path END, f.disk_path) AS disk_path,
+                COALESCE(CASE WHEN pf.parent_id IS NOT NULL THEN pf.gdrive_id END, f.gdrive_id) AS gdrive_id,
+                COALESCE(CASE WHEN pf.parent_id IS NOT NULL THEN pf.created_at END, f.created_at) AS created_at,
+                u.name AS owner_name, u.username AS owner_username
          FROM folder_permissions fp
          JOIN folders f ON f.id = fp.folder_id
          JOIN users u ON u.id = f.owner_id
+         LEFT JOIN folders pf ON pf.id = f.parent_id
          WHERE fp.granted_to_user_id = ? AND fp.access_type = 'specific'"
     );
     $specStmt->execute([$user['id']]);
@@ -105,6 +112,22 @@ if ($method === 'GET' && $action === 'list') {
     $folder = userCanAccessFolder($pdo, $user, $folderId);
     if (!$folder) {
         jsonResponse(['error' => 'Access denied or folder not found.'], 403);
+    }
+
+    if (!empty($folder['_partial_parent'])) {
+        $subStmt = $pdo->prepare(
+            "SELECT f.* FROM folders f
+             JOIN folder_permissions fp ON fp.folder_id = f.id
+             WHERE f.parent_id = ? AND fp.granted_to_user_id = ? AND fp.access_type = 'specific'
+             ORDER BY f.name ASC"
+        );
+        $subStmt->execute([$folderId, $user['id']]);
+        jsonResponse([
+            'folder' => $folder,
+            'folders' => $subStmt->fetchAll(),
+            'files' => [],
+            'breadcrumbs' => [['id' => (int)$folder['id'], 'name' => $folder['name']]],
+        ]);
     }
 
     $token = getValidGoogleAccessToken($pdo);
@@ -393,6 +416,109 @@ if ($method === 'POST' && $action === 'upload') {
     }
 
     jsonResponse(['uploaded' => $uploaded, 'count' => count($uploaded)], 201);
+}
+
+if ($method === 'POST' && $action === 'create_file') {
+    $input = getJsonInput();
+    $folderId = trim((string)($input['folder_id'] ?? ''));
+    $name = trim((string)($input['name'] ?? ''));
+    $content = (string)($input['content'] ?? '');
+
+    if ($folderId === '' || $name === '') {
+        jsonResponse(['error' => 'folder_id and name are required.'], 400);
+    }
+
+    if (!preg_match('/\.[a-zA-Z0-9]+$/', $name)) {
+        $name .= '.txt';
+    }
+
+    $targetFolder = userCanAccessFolder($pdo, $user, (int)$folderId);
+    if (!$targetFolder) {
+        jsonResponse(['error' => 'You do not have write permission for this folder.'], 403);
+    }
+
+    $token = getValidGoogleAccessToken($pdo);
+    if (!$token) {
+        jsonResponse(['error' => 'Google Drive is not linked.'], 400);
+    }
+
+    $tmpPath = tempnam(sys_get_temp_dir(), 'fisto_txt_');
+    file_put_contents($tmpPath, $content);
+    $mime = 'text/plain';
+    $fileGdriveId = gdriveUploadFile($token, $tmpPath, $name, $mime, $targetFolder['gdrive_id'] ?? null);
+    @unlink($tmpPath);
+
+    if (!$fileGdriveId) {
+        jsonResponse(['error' => 'Failed to create file in Google Drive.'], 500);
+    }
+
+    $size = strlen($content);
+    $safeFileName = uniqid('', true) . '_' . sanitizeSegment($name);
+    $diskPath = $targetFolder['disk_path'] . '/' . $safeFileName;
+
+    $stmt = $pdo->prepare(
+        'INSERT INTO files (name, folder_id, owner_id, size, mime_type, disk_path, gdrive_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    $stmt->execute([$name, $targetFolder['id'], $targetFolder['owner_id'], $size, $mime, $diskPath, $fileGdriveId]);
+
+    jsonResponse([
+        'file' => [
+            'id' => (int)$pdo->lastInsertId(),
+            'name' => $name,
+            'size' => $size,
+            'mime_type' => $mime,
+            'gdrive_id' => $fileGdriveId,
+        ],
+    ], 201);
+}
+
+if ($method === 'POST' && $action === 'update_content') {
+    $input = getJsonInput();
+    $fileId = trim((string)($input['file_id'] ?? ''));
+    $content = (string)($input['content'] ?? '');
+
+    if ($fileId === '') {
+        jsonResponse(['error' => 'file_id is required.'], 400);
+    }
+
+    $stmt = $pdo->prepare('SELECT * FROM files WHERE id = ? OR gdrive_id = ? LIMIT 1');
+    $stmt->execute([$fileId, $fileId]);
+    $file = $stmt->fetch();
+    if (!$file) {
+        jsonResponse(['error' => 'File not found.'], 404);
+    }
+
+    $parentFolder = userCanAccessFolder($pdo, $user, (int)$file['folder_id']);
+    if (!$parentFolder) {
+        jsonResponse(['error' => 'You do not have write permission for this file.'], 403);
+    }
+
+    if (empty($file['gdrive_id'])) {
+        jsonResponse(['error' => 'File is not linked to Google Drive.'], 400);
+    }
+
+    $token = getValidGoogleAccessToken($pdo);
+    if (!$token) {
+        jsonResponse(['error' => 'Google Drive is not linked.'], 400);
+    }
+
+    $mime = $file['mime_type'] ?: 'text/plain';
+    $updated = gdriveUpdateFileContent($token, $file['gdrive_id'], $content, $mime);
+    if (!$updated) {
+        $freshToken = getValidGoogleAccessToken($pdo, true);
+        if ($freshToken) {
+            $updated = gdriveUpdateFileContent($freshToken, $file['gdrive_id'], $content, $mime);
+        }
+    }
+    if (!$updated) {
+        jsonResponse(['error' => 'Failed to update file in Google Drive.'], 500);
+    }
+
+    $newSize = strlen($content);
+    $upd = $pdo->prepare('UPDATE files SET size = ? WHERE id = ?');
+    $upd->execute([$newSize, $file['id']]);
+
+    jsonResponse(['message' => 'File updated.', 'size' => $newSize]);
 }
 
 if ($method === 'GET' && $action === 'download') {

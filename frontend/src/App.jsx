@@ -368,6 +368,30 @@ export default function App() {
     });
   }
 
+  function handleCreateTextFile(targetParentId = currentFolderId) {
+    if (!targetParentId) return;
+    setDialog({
+      mode: 'prompt',
+      title: 'New Text File',
+      value: '',
+      placeholder: 'Enter file name (e.g. notes.txt)',
+      confirmLabel: 'Create',
+      onConfirm: async (name) => {
+        if (!name.trim()) return;
+        try {
+          const res = await api.createFile(targetParentId, name.trim(), '');
+          loadFolder(currentFolderId, true);
+          notify('success', 'Text file created.');
+          if (res?.file) {
+            setPreviewFile(res.file);
+          }
+        } catch (err) {
+          notify('error', err.message);
+        }
+      },
+    });
+  }
+
   async function handleUpload(fileList, targetFolderId = currentFolderId) {
     const destId = targetFolderId || currentFolderId;
     if (!destId || !fileList || fileList.length === 0) return;
@@ -1030,7 +1054,16 @@ export default function App() {
                           handleCreateFolder(currentFolderId);
                         }}
                       >
-                        <FolderPlus size={15} /> Create folder
+                        <FolderPlus size={15} /> New folder
+                      </button>
+                      <button
+                        className="ctx-item"
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          handleCreateTextFile(currentFolderId);
+                        }}
+                      >
+                        <FileText size={15} /> New text file
                       </button>
                     </div>
                   )}
@@ -1695,6 +1728,15 @@ export default function App() {
                 className="ctx-item"
                 onClick={() => {
                   setContextMenu(null);
+                  handleCreateTextFile(currentFolderId);
+                }}
+              >
+                <FileText size={15} /> New text file
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  setContextMenu(null);
                   uploadTargetFolderRef.current = currentFolderId;
                   fileInputRef.current?.click();
                 }}
@@ -2145,7 +2187,11 @@ export default function App() {
 
       {/* Preview Modal */}
       {previewFile && (
-        <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
+        <FilePreviewModal
+          file={previewFile}
+          onClose={() => setPreviewFile(null)}
+          onSaved={() => loadFolder(currentFolderId, true)}
+        />
       )}
 
       {/* Prompt / Confirm Dialog */}
