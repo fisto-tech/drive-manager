@@ -145,10 +145,44 @@ function getFileIcon(mimeType = '', name = '', size = 18) {
   return <FileIcon size={size} color="#64748b" style={{ flexShrink: 0 }} />;
 }
 
+const BASE_PATH = '/fisto_drive_manager';
+const TAB_TO_PATH = {
+  drive: `${BASE_PATH}/drive`,
+  projects: `${BASE_PATH}/projects`,
+  employees: `${BASE_PATH}/employees`,
+  permissions: `${BASE_PATH}/access-control`,
+  requests: `${BASE_PATH}/requests`,
+};
+
+function getTabFromPath() {
+  const rel = window.location.pathname
+    .replace(new RegExp(`^${BASE_PATH}`), '')
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase();
+  if (rel === 'projects') return 'projects';
+  if (rel === 'employees') return 'employees';
+  if (rel === 'access-control' || rel === 'permissions') return 'permissions';
+  if (rel === 'requests') return 'requests';
+  return 'drive';
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [tab, setTab] = useState('drive'); // 'drive' | 'employees' | 'permissions'
+  const [tab, setTabState] = useState(() => getTabFromPath()); // 'drive' | 'projects' | 'employees' | 'permissions' | 'requests'
+  const setTab = (nextTab) => {
+    setTabState(nextTab);
+    const targetPath = TAB_TO_PATH[nextTab] || TAB_TO_PATH.drive;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => setTabState(getTabFromPath());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [toasts, setToasts] = useState([]);
 
   // Drive state
@@ -158,6 +192,16 @@ export default function App() {
   const [storageQuota, setStorageQuota] = useState(null);
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
+
+  useEffect(() => {
+    if (tab === 'projects' && projectsFolder) {
+      const inProjects =
+        currentFolderId === projectsFolder.id || breadcrumbs[0]?.id === projectsFolder.id;
+      if (!inProjects) {
+        setCurrentFolderId(projectsFolder.id);
+      }
+    }
+  }, [tab, projectsFolder, currentFolderId, breadcrumbs]);
   const [subfolders, setSubfolders] = useState([]);
   const [files, setFiles] = useState([]);
   const [dragging, setDragging] = useState(false);
@@ -182,6 +226,7 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState(null); // { x, y, type, item, isRoot? }
   const [dialog, setDialog] = useState(null);
   const [deleteRequests, setDeleteRequests] = useState([]);
+  const [deleteRequestsLoading, setDeleteRequestsLoading] = useState(true);
   const [showRequestsModal, setShowRequestsModal] = useState(false);
   const [requestsSubTab, setRequestsSubTab] = useState('pending');
   const [requestsPage, setRequestsPage] = useState(1);
@@ -193,7 +238,9 @@ export default function App() {
 
   // Admin state
   const [employees, setEmployees] = useState([]);
+  const [employeesLoading, setEmployeesLoading] = useState(true);
   const [permissions, setPermissions] = useState([]);
+  const [permissionsLoading, setPermissionsLoading] = useState(true);
 
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
@@ -221,9 +268,10 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    if (tab === 'drive') {
+    if (tab === 'drive' || tab === 'projects' || (!projectsFolder && user.role === 'superadmin')) {
       loadRoots();
-    } else if (tab === 'employees' && user.role === 'superadmin') {
+    }
+    if (tab === 'employees' && user.role === 'superadmin') {
       loadEmployees();
     } else if (tab === 'permissions' && user.role === 'superadmin') {
       loadPermissions();
@@ -269,7 +317,9 @@ export default function App() {
       if (res.storage_quota) {
         setStorageQuota(res.storage_quota);
       }
-      if (res.my_drive) {
+      if (tab === 'projects' && res.projects_folder) {
+        setCurrentFolderId(res.projects_folder.id);
+      } else if (res.my_drive) {
         setCurrentFolderId((prev) => prev || res.my_drive.id);
       } else if (res.shared_folders?.length > 0) {
         setCurrentFolderId((prev) => prev || res.shared_folders[0].id);
@@ -310,20 +360,26 @@ export default function App() {
   }
 
   async function loadEmployees() {
+    setEmployeesLoading(true);
     try {
       const res = await api.getEmployees();
       setEmployees(res.employees || []);
     } catch (err) {
       notify('error', err.message);
+    } finally {
+      setEmployeesLoading(false);
     }
   }
 
   async function loadPermissions() {
+    setPermissionsLoading(true);
     try {
       const res = await api.getPermissions();
       setPermissions(res.permissions || []);
     } catch (err) {
       notify('error', err.message);
+    } finally {
+      setPermissionsLoading(false);
     }
   }
 
@@ -463,6 +519,7 @@ export default function App() {
 
   async function loadDeleteRequests() {
     if (!user) return;
+    setDeleteRequestsLoading(true);
     try {
       const res = await api.getDeleteRequests();
       setDeleteRequests(res.requests || []);
@@ -471,6 +528,8 @@ export default function App() {
       setRequestTick(now);
     } catch {
       // ignore
+    } finally {
+      setDeleteRequestsLoading(false);
     }
   }
 
@@ -1682,6 +1741,7 @@ export default function App() {
         <div className="admin-page">
           <EmployeesView
             employees={employees}
+            loading={employeesLoading}
             onRefresh={() => {
               loadEmployees();
               loadRoots();
@@ -1700,6 +1760,7 @@ export default function App() {
           <PermissionsView
             employees={employees}
             permissions={permissions}
+            loading={permissionsLoading}
             onRefresh={loadPermissions}
             notify={notify}
           />
@@ -1823,7 +1884,7 @@ export default function App() {
                 <FolderPlus size={15} /> Create folder here
               </button>
               <div className="ctx-divider" />
-              {!contextMenu.isRoot && (
+              {(!contextMenu.isRoot || user?.role === 'superadmin') && (
                 <>
                   <button
                     className="ctx-item"
@@ -1900,7 +1961,7 @@ export default function App() {
               >
                 <Link2 size={15} /> Copy link
               </button>
-              {!contextMenu.isRoot && (
+              {(!contextMenu.isRoot || user?.role === 'superadmin') && (
                 <>
                   <div className="ctx-divider" />
                   <button
@@ -2211,6 +2272,23 @@ export default function App() {
             <button className="btn btn-secondary" onClick={loadDeleteRequests}>Refresh</button>
           </div>
 
+          {deleteRequestsLoading && deleteRequests.length === 0 ? (
+            <div
+              style={{
+                padding: '64px 20px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10,
+                color: '#64748b',
+                fontSize: 14,
+              }}
+            >
+              <Loader2 size={20} className="spin" />
+              <span>Loading requests...</span>
+            </div>
+          ) : (
+            <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 16, marginBottom: 20 }}>
             <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '16px 20px' }}>
               <div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>{deleteRequests.length}</div>
@@ -2536,6 +2614,8 @@ export default function App() {
               </>
             );
           })()}
+            </>
+          )}
         </div>
       )}
       {dialog && (
@@ -2958,6 +3038,16 @@ function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
   const [browseFolderId, setBrowseFolderId] = useState(initialFolderId || roots[0]?.id || null);
   const [subfolders, setSubfolders] = useState([]);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
+
+  useEffect(() => {
+    if (tab === 'projects' && projectsFolder) {
+      const inProjects =
+        currentFolderId === projectsFolder.id || breadcrumbs[0]?.id === projectsFolder.id;
+      if (!inProjects) {
+        setCurrentFolderId(projectsFolder.id);
+      }
+    }
+  }, [tab, projectsFolder, currentFolderId, breadcrumbs]);
   const [loading, setLoading] = useState(false);
   const [moving, setMoving] = useState(false);
 

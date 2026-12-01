@@ -64,7 +64,7 @@ function PasswordInput({ value, onChange, placeholder, required }) {
   );
 }
 
-export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
+export function EmployeesView({ employees, loading = false, onRefresh, onOpenFolder, notify }) {
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editEmp, setEditEmp] = useState(null);
@@ -192,6 +192,23 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
         </div>
       </div>
 
+      {loading && employees.length === 0 ? (
+        <div
+          style={{
+            padding: '64px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            color: 'var(--text-muted)',
+            fontSize: 14,
+          }}
+        >
+          <Loader2 size={20} className="spin" />
+          <span>Loading employees...</span>
+        </div>
+      ) : (
+      <>
       <div className="admin-stats-grid">
         <div className="admin-stat-card">
           <div className="admin-stat-icon blue">
@@ -624,11 +641,13 @@ export function EmployeesView({ employees, onRefresh, onOpenFolder, notify }) {
           </div>
         </div>
       )}
+      </>
+      )}
     </div>
   );
 }
 
-export function PermissionsView({ employees, permissions, onRefresh, notify }) {
+export function PermissionsView({ employees, permissions, loading = false, onRefresh, notify }) {
   const [search, setSearch] = useState('');
   const [grantOpen, setGrantOpen] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(null);
@@ -761,6 +780,23 @@ export function PermissionsView({ employees, permissions, onRefresh, notify }) {
         </div>
       </div>
 
+      {loading && permissions.length === 0 ? (
+        <div
+          style={{
+            padding: '64px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            color: 'var(--text-muted)',
+            fontSize: 14,
+          }}
+        >
+          <Loader2 size={20} className="spin" />
+          <span>Loading access control...</span>
+        </div>
+      ) : (
+      <>
       <div className="admin-stats-grid">
         <div className="admin-stat-card">
           <div className="admin-stat-icon blue">
@@ -1088,6 +1124,8 @@ export function PermissionsView({ employees, permissions, onRefresh, notify }) {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

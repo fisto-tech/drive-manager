@@ -15,7 +15,7 @@ if ($method === 'GET') {
     $stmt = $pdo->query(
         "SELECT u.id, u.name, u.username, u.role, u.designation, u.root_folder, u.status, u.created_at,
                 (SELECT f.id FROM folders f WHERE f.owner_id = u.id AND f.parent_id IS NULL LIMIT 1) AS root_folder_id,
-                COALESCE((SELECT SUM(fl.size_bytes) FROM files fl WHERE fl.owner_id = u.id), 0) AS storage_used
+                COALESCE((SELECT SUM(fl.size) FROM files fl WHERE fl.owner_id = u.id), 0) AS storage_used
          FROM users u
          WHERE u.role = 'employee'
          ORDER BY u.created_at DESC"
