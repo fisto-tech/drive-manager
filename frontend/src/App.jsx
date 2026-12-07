@@ -193,6 +193,8 @@ export default function App() {
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
 
+  const activeFolderIdRef = useRef(null);
+
   useEffect(() => {
     if (tab === 'projects' && projectsFolder) {
       const inProjects =
@@ -201,7 +203,8 @@ export default function App() {
         setCurrentFolderId(projectsFolder.id);
       }
     }
-  }, [tab, projectsFolder, currentFolderId, breadcrumbs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, projectsFolder]);
   const [subfolders, setSubfolders] = useState([]);
   const [files, setFiles] = useState([]);
   const [dragging, setDragging] = useState(false);
@@ -334,12 +337,13 @@ export default function App() {
   }
 
   async function loadFolder(folderId, force = false) {
+    activeFolderIdRef.current = folderId;
     const cached = folderCacheRef.current[folderId];
     if (cached && !force) {
       setBreadcrumbs(cached.breadcrumbs || []);
       setSubfolders(cached.folders || []);
       setFiles(cached.files || []);
-      setFolderLoading(true);
+      setFolderLoading(false);
     } else {
       setBreadcrumbs([]);
       setSubfolders([]);
@@ -349,13 +353,17 @@ export default function App() {
     try {
       const res = await api.listFolder(folderId);
       folderCacheRef.current[folderId] = res;
+      if (activeFolderIdRef.current !== folderId) return;
       setBreadcrumbs(res.breadcrumbs || []);
       setSubfolders(res.folders || []);
       setFiles(res.files || []);
     } catch (err) {
+      if (activeFolderIdRef.current !== folderId) return;
       notify('error', err.message);
     } finally {
-      setFolderLoading(false);
+      if (activeFolderIdRef.current === folderId) {
+        setFolderLoading(false);
+      }
     }
   }
 
@@ -1453,11 +1461,18 @@ export default function App() {
                             <YellowFolderIcon size={54} />
                           </div>
                           <div className="drive-card-footer">
-                            <div className="drive-card-title">
-                              <YellowFolderIcon size={16} />
-                              <span className="drive-card-name" title={folder.name}>
-                                {folder.name}
-                              </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div className="drive-card-title">
+                                <YellowFolderIcon size={16} />
+                                <span className="drive-card-name" title={folder.name}>
+                                  {folder.name}
+                                </span>
+                              </div>
+                              {(folder.modified_at || folder.created_at) && (
+                                <div style={{ fontSize: 11, color: '#64748b', marginTop: 2, paddingLeft: 22, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {formatDate(folder.modified_at || folder.created_at)}
+                                </div>
+                              )}
                             </div>
                             <button
                               className="drive-card-dots"
@@ -1506,11 +1521,18 @@ export default function App() {
                             )}
                           </div>
                           <div className="drive-card-footer">
-                            <div className="drive-card-title">
-                              {getFileIcon(file.mime_type, file.name, 16)}
-                              <span className="drive-card-name" title={file.name}>
-                                {file.name}
-                              </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div className="drive-card-title">
+                                {getFileIcon(file.mime_type, file.name, 16)}
+                                <span className="drive-card-name" title={file.name}>
+                                  {file.name}
+                                </span>
+                              </div>
+                              {(file.modified_at || file.created_at) && (
+                                <div style={{ fontSize: 11, color: '#64748b', marginTop: 2, paddingLeft: 22, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {formatDate(file.modified_at || file.created_at)}
+                                </div>
+                              )}
                             </div>
                             <button
                               className="drive-card-dots"
@@ -3039,6 +3061,8 @@ function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
   const [subfolders, setSubfolders] = useState([]);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
 
+  const activeFolderIdRef = useRef(null);
+
   useEffect(() => {
     if (tab === 'projects' && projectsFolder) {
       const inProjects =
@@ -3047,7 +3071,8 @@ function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
         setCurrentFolderId(projectsFolder.id);
       }
     }
-  }, [tab, projectsFolder, currentFolderId, breadcrumbs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, projectsFolder]);
   const [loading, setLoading] = useState(false);
   const [moving, setMoving] = useState(false);
 

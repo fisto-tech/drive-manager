@@ -136,16 +136,35 @@ if ($method === 'GET' && $action === 'list') {
 
     if ($token && !empty($folder['gdrive_id'])) {
         $driveItems = gdriveListChildren($token, $folder['gdrive_id']);
+
+        $folderGdriveIds = [];
         foreach ($driveItems as $item) {
             if (($item['mimeType'] ?? '') === 'application/vnd.google-apps.folder') {
-                $find = $pdo->prepare('SELECT id, name, parent_id, owner_id, disk_path, gdrive_id, created_at FROM folders WHERE gdrive_id = ? LIMIT 1');
-                $find->execute([$item['id']]);
-                $row = $find->fetch();
+                $folderGdriveIds[] = $item['id'];
+            }
+        }
+
+        $existingByGdriveId = [];
+        if (!empty($folderGdriveIds)) {
+            $placeholders = implode(',', array_fill(0, count($folderGdriveIds), '?'));
+            $find = $pdo->prepare("SELECT id, name, parent_id, owner_id, disk_path, gdrive_id, created_at FROM folders WHERE gdrive_id IN ($placeholders)");
+            $find->execute($folderGdriveIds);
+            foreach ($find->fetchAll() as $existingRow) {
+                $existingByGdriveId[$existingRow['gdrive_id']] = $existingRow;
+            }
+        }
+
+        $insStmt = null;
+        foreach ($driveItems as $item) {
+            if (($item['mimeType'] ?? '') === 'application/vnd.google-apps.folder') {
+                $row = $existingByGdriveId[$item['id']] ?? null;
                 if (!$row) {
                     $safeSub = sanitizeSegment($item['name']);
                     $subPath = $folder['disk_path'] . '/' . $safeSub;
-                    $ins = $pdo->prepare('INSERT INTO folders (name, parent_id, owner_id, disk_path, gdrive_id) VALUES (?, ?, ?, ?, ?)');
-                    $ins->execute([$item['name'], $folderId, $folder['owner_id'], $subPath, $item['id']]);
+                    if (!$insStmt) {
+                        $insStmt = $pdo->prepare('INSERT INTO folders (name, parent_id, owner_id, disk_path, gdrive_id) VALUES (?, ?, ?, ?, ?)');
+                    }
+                    $insStmt->execute([$item['name'], $folderId, $folder['owner_id'], $subPath, $item['id']]);
                     $row = [
                         'id' => (int)$pdo->lastInsertId(),
                         'name' => $item['name'],
