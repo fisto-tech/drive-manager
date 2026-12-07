@@ -457,7 +457,7 @@ input, select {
   max-width: 340px;
 }
 
-.drive-search svg {
+.drive-search > svg {
   position: absolute;
   left: 12px;
   color: var(--text-muted);

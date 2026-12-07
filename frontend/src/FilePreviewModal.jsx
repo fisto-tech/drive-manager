@@ -23,9 +23,10 @@ import {
   X,
 } from 'lucide-react';
 import { api } from './api';
+import heic2any from 'heic2any';
 
 const THREE_EXTS = /\.(glb|gltf|obj|stl|fbx)$/i;
-const IMAGE_EXTS = /\.(png|jpe?g|webp|gif|svg|bmp)$/i;
+const IMAGE_EXTS = /\.(png|jpe?g|webp|gif|svg|bmp|heic|heif)$/i;
 const VIDEO_EXTS = /\.(mp4|webm|mov|m4v)$/i;
 const AUDIO_EXTS = /\.(mp3|wav|ogg|m4a)$/i;
 const TEXT_EXTS = /\.(txt|json|csv|md|js|jsx|ts|tsx|css|html|php|py|xml|log|yml|yaml|sql|env)$/i;
@@ -48,6 +49,85 @@ function getPreviewKind(name = '', mime = '') {
   if (mime.startsWith('audio/') || AUDIO_EXTS.test(lower)) return 'audio';
   if (mime.startsWith('text/') || TEXT_EXTS.test(lower)) return 'text';
   return 'unsupported';
+}
+
+function VideoPreview({ url, downloadUrl, fileName }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+
+  if (failed) {
+    return (
+      <div style={{ textAlign: 'center', color: '#64748b', padding: 24 }}>
+        <p style={{ marginBottom: 14 }}>
+          {fileName.toLowerCase().endsWith('.mov')
+            ? 'This .mov video cannot be played in this browser. Kindly download it to preview.'
+            : 'This video format cannot be played in this browser. Kindly download it to preview.'}
+        </p>
+        <a className="btn btn-primary" style={{ textDecoration: 'none' }} href={downloadUrl}>
+          <Download size={15} /> Download File
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <video
+      src={url}
+      controls
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        if (v.videoWidth === 0 || v.videoHeight === 0) {
+          setFailed(true);
+        }
+      }}
+      onError={() => setFailed(true)}
+      style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: 8 }}
+    />
+  );
+}
+
+function HeicImagePreview({ url, alt }) {
+  const [objectUrl, setObjectUrl] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdUrl = '';
+    setLoading(true);
+    setError('');
+
+    fetch(url, { credentials: 'include' })
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load HEIC image');
+        return res.blob();
+      })
+      .then((blob) => heic2any({ blob, toType: 'image/jpeg', quality: 0.9 }))
+      .then((converted) => {
+        if (cancelled) return;
+        const outBlob = Array.isArray(converted) ? converted[0] : converted;
+        createdUrl = URL.createObjectURL(outBlob);
+        setObjectUrl(createdUrl);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || 'Could not preview HEIC image.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [url]);
+
+  if (loading) return <div style={{ color: '#64748b', padding: 24 }}>Converting HEIC preview...</div>;
+  if (error) return <div style={{ color: '#dc2626', padding: 24 }}>{error}</div>;
+  return <img src={objectUrl} alt={alt} />;
 }
 
 function GoogleModelViewer({ url, fileName }) {
@@ -981,11 +1061,15 @@ export default function FilePreviewModal({ file, onClose, onSaved }) {
           ) : kind === '3d' ? (
             <Model3DViewer url={previewUrl} fileName={file.name} />
           ) : kind === 'image' ? (
-            <img src={previewUrl} alt={file.name} />
+            /\.(heic|heif)$/i.test(file.name) ? (
+              <HeicImagePreview url={previewUrl} alt={file.name} />
+            ) : (
+              <img src={previewUrl} alt={file.name} />
+            )
           ) : kind === 'pdf' ? (
             <iframe src={previewUrl} title={file.name} />
           ) : kind === 'video' ? (
-            <video src={previewUrl} controls style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: 8 }} />
+            <VideoPreview url={previewUrl} downloadUrl={downloadUrl} fileName={file.name} />
           ) : kind === 'audio' ? (
             <audio src={previewUrl} controls style={{ width: '100%', maxWidth: 480 }} />
           ) : kind === 'text' ? (

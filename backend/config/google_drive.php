@@ -492,13 +492,31 @@ function gdriveMoveItem(string $token, string $driveId, string $newParentId, ?st
 
 function gdriveDownloadStream(string $token, string $driveId): void
 {
+    $headers = ['Authorization: Bearer ' . $token];
+    $rangeHeader = $_SERVER['HTTP_RANGE'] ?? '';
+    if ($rangeHeader !== '') {
+        $headers[] = 'Range: ' . $rangeHeader;
+    }
+
     $ch = curl_init('https://www.googleapis.com/drive/v3/files/' . urlencode($driveId) . '?alt=media');
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => false,
         CURLOPT_FOLLOWLOCATION => true,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_HEADERFUNCTION => function ($curl, $headerLine) {
+            $trimmed = trim($headerLine);
+            if ($trimmed === '') {
+                return strlen($headerLine);
+            }
+            if (preg_match('/^HTTP\/\d(?:\.\d)?\s+206\b/i', $trimmed)) {
+                http_response_code(206);
+            } elseif (stripos($trimmed, 'Content-Range:') === 0 || stripos($trimmed, 'Content-Length:') === 0) {
+                header($trimmed);
+            }
+            return strlen($headerLine);
+        },
     ]);
     curl_exec($ch);
     curl_close($ch);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -154,6 +154,13 @@ const TAB_TO_PATH = {
   requests: `${BASE_PATH}/requests`,
 };
 
+function getFolderIdFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('folder');
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 function getTabFromPath() {
   const rel = window.location.pathname
     .replace(new RegExp(`^${BASE_PATH}`), '')
@@ -178,8 +185,14 @@ export default function App() {
     }
   };
 
+  const isPopStateRef = useRef(false);
+
   useEffect(() => {
-    const onPopState = () => setTabState(getTabFromPath());
+    const onPopState = () => {
+      isPopStateRef.current = true;
+      setTabState(getTabFromPath());
+      setCurrentFolderId(getFolderIdFromUrl());
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -190,18 +203,45 @@ export default function App() {
   const [projectsFolder, setProjectsFolder] = useState(null);
   const [sharedFolders, setSharedFolders] = useState([]);
   const [storageQuota, setStorageQuota] = useState(null);
-  const [currentFolderId, setCurrentFolderId] = useState(null);
+  const [currentFolderId, setCurrentFolderId] = useState(() => getFolderIdFromUrl());
   const [breadcrumbs, setBreadcrumbs] = useState([]);
 
   const activeFolderIdRef = useRef(null);
 
   useEffect(() => {
-    if (tab === 'projects' && projectsFolder) {
-      const inProjects =
-        currentFolderId === projectsFolder.id || breadcrumbs[0]?.id === projectsFolder.id;
-      if (!inProjects) {
-        setCurrentFolderId(projectsFolder.id);
+    if (tab !== 'drive' && tab !== 'projects') return;
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+    const url = new URL(window.location.href);
+    const currentParam = url.searchParams.get('folder');
+    const nextParam = currentFolderId ? String(currentFolderId) : null;
+    if (currentParam !== nextParam) {
+      if (nextParam) {
+        url.searchParams.set('folder', nextParam);
+      } else {
+        url.searchParams.delete('folder');
       }
+      window.history.pushState({}, '', url.pathname + url.search);
+    }
+  }, [currentFolderId, tab]);
+
+  const [projectsSidebarVersion, setProjectsSidebarVersion] = useState(0);
+  const [projectsSidebarLoading, setProjectsSidebarLoading] = useState(false);
+
+  useEffect(() => {
+    if (tab === 'projects' && projectsFolder && !currentFolderId) {
+      setCurrentFolderId(projectsFolder.id);
+    }
+    if (tab === 'projects' && projectsFolder?.id && !folderCacheRef.current[projectsFolder.id]) {
+      setProjectsSidebarLoading(true);
+      api.listFolder(projectsFolder.id).then((res) => {
+        folderCacheRef.current[projectsFolder.id] = res;
+        setProjectsSidebarVersion((v) => v + 1);
+      }).catch(() => {}).finally(() => {
+        setProjectsSidebarLoading(false);
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, projectsFolder]);
@@ -224,6 +264,11 @@ export default function App() {
   const [detailsItem, setDetailsItem] = useState(null); // { type: 'folder'|'file', ...item }
   const [manageAccessFolder, setManageAccessFolder] = useState(null);
   const [moveTarget, setMoveTarget] = useState(null);
+  const [draggedItem, setDraggedItem] = useState(null);
+  const [dropTargetFolderId, setDropTargetFolderId] = useState(null);
+  const [marquee, setMarquee] = useState(null);
+  const driveContentRef = useRef(null);
+  const justMarqueeSelectedRef = useRef(false);
   const [selectedKey, setSelectedKey] = useState(null);
   const [clipboard, setClipboard] = useState(null); // { mode: 'copy' | 'cut', item: { type, id, name, oldParentGdriveId } }
   const [contextMenu, setContextMenu] = useState(null); // { x, y, type, item, isRoot? }
@@ -321,7 +366,7 @@ export default function App() {
         setStorageQuota(res.storage_quota);
       }
       if (tab === 'projects' && res.projects_folder) {
-        setCurrentFolderId(res.projects_folder.id);
+        setCurrentFolderId((prev) => prev || res.projects_folder.id);
       } else if (res.my_drive) {
         setCurrentFolderId((prev) => prev || res.my_drive.id);
       } else if (res.shared_folders?.length > 0) {
@@ -767,6 +812,78 @@ export default function App() {
     }
   }
 
+  const ctxMenuRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const el = ctxMenuRef.current;
+    if (!contextMenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxX = Math.max(8, window.innerWidth - rect.width - 12);
+    const maxY = Math.max(8, window.innerHeight - rect.height - 12);
+    if (contextMenu.x > maxX) el.style.left = `${maxX}px`;
+    if (contextMenu.y > maxY) el.style.top = `${maxY}px`;
+  }, [contextMenu]);
+
+  const filteredItemsRef = useRef([]);
+
+  useEffect(() => {
+    if (tab !== 'drive' && tab !== 'projects') return;
+    const onKeyDown = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+      e.preventDefault();
+      setSelectedDriveItems(filteredItemsRef.current);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tab]);
+
+  function handleDropOnFolder(targetFolder) {
+    if (!draggedItem || !targetFolder) return;
+    if (draggedItem.type === 'folder' && draggedItem.id === targetFolder.id) return;
+    const isDraggingSelected =
+      selectedDriveItems.length > 1 &&
+      selectedDriveItems.some((x) => x.itemType === draggedItem.type && x.id === draggedItem.id);
+    const itemsToMove = isDraggingSelected
+      ? selectedDriveItems
+          .filter((x) => !(x.itemType === 'folder' && x.id === targetFolder.id))
+          .map((x) => ({ type: x.itemType, id: x.id, name: x.name }))
+      : [draggedItem];
+
+    setDraggedItem(null);
+    setDropTargetFolderId(null);
+    if (itemsToMove.length === 0) return;
+
+    setDialog({
+      mode: 'confirm',
+      title: itemsToMove.length > 1 ? 'Move Items' : 'Move Item',
+      message:
+        itemsToMove.length > 1
+          ? `Move ${itemsToMove.length} selected items into "${targetFolder.name}"?`
+          : `Move "${itemsToMove[0].name}" into "${targetFolder.name}"?`,
+      confirmLabel: 'Move',
+      onConfirm: async () => {
+        try {
+          for (const item of itemsToMove) {
+            await api.moveItem(item.type, item.id, targetFolder.id);
+          }
+          setSelectedDriveItems([]);
+          setSelectedKey(null);
+          loadFolder(currentFolderId, true);
+          notify(
+            'success',
+            itemsToMove.length > 1
+              ? `Moved ${itemsToMove.length} items into "${targetFolder.name}".`
+              : `Moved "${itemsToMove[0].name}" into "${targetFolder.name}".`
+          );
+        } catch (err) {
+          notify('error', err.message);
+        }
+      },
+    });
+  }
+
   function openCtxMenu(e, payload) {
     e.preventDefault();
     e.stopPropagation();
@@ -885,6 +1002,10 @@ export default function App() {
   const filteredFiles = files.filter((f) =>
     q ? f.name.toLowerCase().includes(q) : true
   );
+  filteredItemsRef.current = [
+    ...filteredFolders.map((f) => ({ key: `folder:${f.id}`, id: f.id, name: f.name, itemType: 'folder', item: f })),
+    ...filteredFiles.map((f) => ({ key: `file:${f.id}`, id: f.id, name: f.name, itemType: 'file', item: f })),
+  ];
   const totalVisibleItems = filteredFolders.length + filteredFiles.length;
   const currentTotalBytes = files.reduce((acc, f) => acc + (Number(f.size) || 0), 0);
 
@@ -1170,7 +1291,7 @@ export default function App() {
               </div>
 
               <div className="sidebar-folder-list">
-                {rootsLoading && rootFolders.length === 0 ? (
+                {(rootsLoading || (isProjectsView && projectsSidebarLoading)) && rootFolders.length === 0 ? (
                   Array.from({ length: 6 }).map((_, i) => (
                     <div key={i} className="skeleton-sidebar-row">
                       <div className="skeleton" style={{ width: 18, height: 18, borderRadius: 4, flexShrink: 0 }} />
@@ -1190,6 +1311,22 @@ export default function App() {
                       <div
                         key={rf.id}
                         className={`sidebar-folder-item ${isActive ? 'active' : ''}`}
+                        onDragOver={(e) => {
+                          if (!draggedItem || (draggedItem.type === 'folder' && draggedItem.id === rf.id)) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (dropTargetFolderId !== rf.id) setDropTargetFolderId(rf.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetFolderId === rf.id) setDropTargetFolderId(null);
+                        }}
+                        onDrop={(e) => {
+                          if (!draggedItem) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleDropOnFolder(rf);
+                        }}
+                        style={dropTargetFolderId === rf.id ? { outline: '2px dashed #1a73e8', background: '#eff6ff' } : undefined}
                         onClick={() => {
                           setSelectedKey(null);
                           setCurrentFolderId(rf.id);
@@ -1272,6 +1409,22 @@ export default function App() {
                       {idx > 0 && <ChevronRight size={14} color="#94a3b8" />}
                       <button
                         className={`crumb-btn ${idx === breadcrumbs.length - 1 ? 'current' : ''}`}
+                        onDragOver={(e) => {
+                          if (!draggedItem || (draggedItem.type === 'folder' && draggedItem.id === b.id)) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (dropTargetFolderId !== b.id) setDropTargetFolderId(b.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetFolderId === b.id) setDropTargetFolderId(null);
+                        }}
+                        onDrop={(e) => {
+                          if (!draggedItem) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleDropOnFolder(b);
+                        }}
+                        style={dropTargetFolderId === b.id ? { outline: '2px dashed #1a73e8', background: '#eff6ff', borderRadius: 6 } : undefined}
                         onClick={() => setCurrentFolderId(b.id)}
                       >
                         {b.name}
@@ -1304,13 +1457,67 @@ export default function App() {
               </div>
 
               <div
+                ref={driveContentRef}
                 className={`drive-content-scroll ${dragging ? 'drag-over' : ''}`}
+                style={marquee ? { userSelect: 'none', WebkitUserSelect: 'none' } : undefined}
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return;
+                  if (e.target.closest('.drive-card, button, input, a, tr')) return;
+                  e.preventDefault();
+                  const startX = e.clientX;
+                  const startY = e.clientY;
+                  let moved = false;
+
+                  const onMove = (ev) => {
+                    const dx = ev.clientX - startX;
+                    const dy = ev.clientY - startY;
+                    if (!moved && Math.hypot(dx, dy) < 5) return;
+                    moved = true;
+                    const rect = {
+                      left: Math.min(startX, ev.clientX),
+                      top: Math.min(startY, ev.clientY),
+                      right: Math.max(startX, ev.clientX),
+                      bottom: Math.max(startY, ev.clientY),
+                    };
+                    setMarquee({ startX, startY, currentX: ev.clientX, currentY: ev.clientY });
+
+                    if (driveContentRef.current) {
+                      const els = driveContentRef.current.querySelectorAll('[data-select-key]');
+                      const hitKeys = new Set();
+                      els.forEach((el) => {
+                        const r = el.getBoundingClientRect();
+                        if (r.right >= rect.left && r.left <= rect.right && r.bottom >= rect.top && r.top <= rect.bottom) {
+                          hitKeys.add(el.getAttribute('data-select-key'));
+                        }
+                      });
+                      const allItems = [
+                        ...filteredFolders.map((f) => ({ key: `folder:${f.id}`, id: f.id, name: f.name, itemType: 'folder', item: f })),
+                        ...filteredFiles.map((f) => ({ key: `file:${f.id}`, id: f.id, name: f.name, itemType: 'file', item: f })),
+                      ];
+                      setSelectedDriveItems(allItems.filter((item) => hitKeys.has(item.key)));
+                    }
+                  };
+
+                  const onUp = () => {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                    setMarquee(null);
+                    if (moved) {
+                      justMarqueeSelectedRef.current = true;
+                    }
+                  };
+
+                  window.addEventListener('mousemove', onMove);
+                  window.addEventListener('mouseup', onUp);
+                }}
                 onDragOver={(e) => {
+                  if (draggedItem || !e.dataTransfer?.types?.includes('Files')) return;
                   e.preventDefault();
                   setDragging(true);
                 }}
                 onDragLeave={() => setDragging(false)}
                 onDrop={async (e) => {
+                  if (draggedItem || !e.dataTransfer?.types?.includes('Files')) return;
                   e.preventDefault();
                   setDragging(false);
                   const dropped = await extractDroppedFiles(e.dataTransfer);
@@ -1321,7 +1528,14 @@ export default function App() {
                     openCtxMenu(e, { type: 'background' });
                   }
                 }}
-                onClick={() => setSelectedKey(null)}
+                onClick={() => {
+                  if (justMarqueeSelectedRef.current) {
+                    justMarqueeSelectedRef.current = false;
+                    return;
+                  }
+                  setSelectedKey(null);
+                  setSelectedDriveItems([]);
+                }}
               >
                 {dragging && (
                   <div className="drop-pill-overlay" aria-hidden="true">
@@ -1446,10 +1660,38 @@ export default function App() {
                       return (
                         <div
                           key={key}
+                          data-select-key={`folder:${folder.id}`}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', key);
+                            setDraggedItem({ type: 'folder', id: folder.id, name: folder.name });
+                          }}
+                          onDragEnd={() => {
+                            setDraggedItem(null);
+                            setDropTargetFolderId(null);
+                          }}
+                          onDragOver={(e) => {
+                            if (!draggedItem || (draggedItem.type === 'folder' && draggedItem.id === folder.id)) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (dropTargetFolderId !== folder.id) setDropTargetFolderId(folder.id);
+                          }}
+                          onDragLeave={() => {
+                            if (dropTargetFolderId === folder.id) setDropTargetFolderId(null);
+                          }}
+                          onDrop={(e) => {
+                            if (!draggedItem) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleDropOnFolder(folder);
+                          }}
+                          style={dropTargetFolderId === folder.id ? { outline: '2px dashed #1a73e8', background: '#eff6ff' } : undefined}
                           className={`drive-card ${selectedKey === key || isMultiSelected ? 'selected' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedKey(key);
+                            if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setSelectedKey(key);
+                            else setSelectedKey(null);
                             handleDriveItemClick(e, folder, 'folder');
                           }}
                           onDoubleClick={() => setCurrentFolderId(folder.id)}
@@ -1498,10 +1740,22 @@ export default function App() {
                       return (
                         <div
                           key={key}
+                          data-select-key={`file:${file.id}`}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', key);
+                            setDraggedItem({ type: 'file', id: file.id, name: file.name });
+                          }}
+                          onDragEnd={() => {
+                            setDraggedItem(null);
+                            setDropTargetFolderId(null);
+                          }}
                           className={`drive-card ${selectedKey === key || isMultiSelected ? 'selected' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedKey(key);
+                            if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setSelectedKey(key);
+                            else setSelectedKey(null);
                             handleDriveItemClick(e, file, 'file');
                           }}
                           onDoubleClick={() => setPreviewFile(file)}
@@ -1569,7 +1823,8 @@ export default function App() {
                             className={`drive-list-row ${selectedKey === key ? 'selected' : ''}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedKey(key);
+                              if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setSelectedKey(key);
+                            else setSelectedKey(null);
                             }}
                             onDoubleClick={() => setCurrentFolderId(folder.id)}
                             onContextMenu={(e) =>
@@ -1607,7 +1862,8 @@ export default function App() {
                             className={`drive-list-row ${selectedKey === key ? 'selected' : ''}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedKey(key);
+                              if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setSelectedKey(key);
+                            else setSelectedKey(null);
                             }}
                             onDoubleClick={() => setPreviewFile(file)}
                             onContextMenu={(e) =>
@@ -1790,10 +2046,33 @@ export default function App() {
       )}
 
       {/* Context Menu (Images 2 & 3) */}
+      {marquee && (
+        <div
+          style={{
+            position: 'fixed',
+            left: Math.min(marquee.startX, marquee.currentX),
+            top: Math.min(marquee.startY, marquee.currentY),
+            width: Math.abs(marquee.currentX - marquee.startX),
+            height: Math.abs(marquee.currentY - marquee.startY),
+            background: 'rgba(26, 115, 232, 0.12)',
+            border: '1px solid #1a73e8',
+            borderRadius: 4,
+            pointerEvents: 'none',
+            zIndex: 60,
+          }}
+        />
+      )}
+
       {contextMenu && (
         <div
+          ref={ctxMenuRef}
           className="ctx-menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
+          style={{
+            left: contextMenu.x,
+            top: contextMenu.y,
+            maxHeight: 'calc(100vh - 16px)',
+            overflowY: 'auto',
+          }}
           onClick={(e) => e.stopPropagation()}
         >
           {contextMenu.type === 'background' ? (
@@ -2259,6 +2538,8 @@ export default function App() {
             try {
               await api.moveItem(moveTarget.type, moveTarget.id, targetFolderId);
               setMoveTarget(null);
+              setSelectedDriveItems([]);
+              setSelectedKey(null);
               loadFolder(currentFolderId, true);
               notify('success', `Moved "${moveTarget.name}" successfully.`);
             } catch (err) {
@@ -3060,19 +3341,6 @@ function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
   const [browseFolderId, setBrowseFolderId] = useState(initialFolderId || roots[0]?.id || null);
   const [subfolders, setSubfolders] = useState([]);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
-
-  const activeFolderIdRef = useRef(null);
-
-  useEffect(() => {
-    if (tab === 'projects' && projectsFolder) {
-      const inProjects =
-        currentFolderId === projectsFolder.id || breadcrumbs[0]?.id === projectsFolder.id;
-      if (!inProjects) {
-        setCurrentFolderId(projectsFolder.id);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, projectsFolder]);
   const [loading, setLoading] = useState(false);
   const [moving, setMoving] = useState(false);
 
@@ -3099,25 +3367,43 @@ function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
           </button>
         </div>
         <div style={{ padding: 18 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-            {roots.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                className={`btn ${breadcrumbs[0]?.id === r.id ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setBrowseFolderId(r.id)}
-              >
-                {r.name}
-              </button>
-            ))}
+          <div style={{ marginBottom: 12 }}>
+            <select
+              className="input"
+              style={{ width: '100%', padding: '7px 10px', fontSize: 13 }}
+              value={roots.find((r) => breadcrumbs.some((b) => b.id === r.id))?.id || ''}
+              onChange={(e) => {
+                const nextId = Number(e.target.value);
+                if (nextId) {
+                  const picked = roots.find((r) => r.id === nextId);
+                  if (picked) setBreadcrumbs([{ id: picked.id, name: picked.name }]);
+                  setBrowseFolderId(nextId);
+                }
+              }}
+            >
+              <option value="" disabled>
+                Select folder...
+              </option>
+              {roots.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="breadcrumbs" style={{ marginBottom: 10 }}>
             {breadcrumbs.map((b, i) => (
               <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 {i > 0 && <ChevronRight size={13} />}
-                <button type="button" className="crumb-btn" onClick={() => setBrowseFolderId(b.id)}>
+                <button
+                  type="button"
+                  className="crumb-btn"
+                  onClick={() => {
+                    setBreadcrumbs((prev) => prev.slice(0, i + 1));
+                    setBrowseFolderId(b.id);
+                  }}
+                >
                   {b.name}
                 </button>
               </span>
@@ -3149,7 +3435,10 @@ function MoveModal({ target, roots, initialFolderId, onClose, onMove }) {
                     key={sf.id}
                     type="button"
                     className="ctx-item"
-                    onClick={() => setBrowseFolderId(sf.id)}
+                    onClick={() => {
+                    setBreadcrumbs((prev) => [...prev, { id: sf.id, name: sf.name }]);
+                    setBrowseFolderId(sf.id);
+                  }}
                   >
                     <YellowFolderIcon size={16} />
                     <span>{sf.name}</span>

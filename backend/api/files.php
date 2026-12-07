@@ -551,6 +551,7 @@ if ($method === 'GET' && $action === 'download') {
     if (!ctype_digit($fileId) && $token) {
         $name = basename((string)($_GET['name'] ?? 'download'));
         header('Content-Description: File Transfer');
+        header('Accept-Ranges: bytes');
         header('Content-Type: ' . (!empty($_GET['mime']) ? $_GET['mime'] : 'application/octet-stream'));
         header("Content-Disposition: {$disposition}; filename=\"{$name}\"");
         gdriveDownloadStream($token, $fileId);
