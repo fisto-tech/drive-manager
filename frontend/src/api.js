@@ -207,6 +207,8 @@ export const api = {
   // Google Drive OAuth (Superadmin)
   getGoogleStatus: () => request('/google_auth.php?action=status'),
   getGoogleConnectUrl: () => request('/google_auth.php?action=connect'),
+  migrateGoogleDrive: () =>
+    request('/google_auth.php?action=migrate', { method: 'POST' }),
   disconnectGoogle: () =>
     request('/google_auth.php?action=disconnect', { method: 'POST' }),
   requestDelete: (itemType, itemId, reason = '', itemName = '') =>

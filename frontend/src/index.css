@@ -1481,6 +1481,45 @@ input, select {
   flex-shrink: 0;
 }
 
+.drive-migration-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.drive-migration-panel h3 {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.drive-migration-panel p {
+  margin-top: 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.drive-migration-panel .drive-migration-success {
+  color: var(--success);
+}
+
+.drive-migration-panel .drive-migration-warning {
+  color: var(--warning, #b45309);
+}
+
+.drive-migration-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .admin-stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));

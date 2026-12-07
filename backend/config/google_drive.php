@@ -7,27 +7,81 @@ require_once __DIR__ . '/env.php';
 function getGoogleOAuthConfig(): array
 {
     $path = __DIR__ . '/google_oauth.json';
-    $data = json_decode((string)file_get_contents($path), true);
-    return $data['web'] ?? [];
+    $data = [];
+    if (is_file($path)) {
+        $data = json_decode((string)file_get_contents($path), true);
+        if (!is_array($data)) {
+            throw new RuntimeException('Google OAuth config is not valid JSON.');
+        }
+    }
+
+    $cfg = $data['web'] ?? $data['installed'] ?? [];
+    if (!is_array($cfg)) {
+        throw new RuntimeException('Google OAuth config must contain a web or installed client object.');
+    }
+    $cfg['client_id'] = getenv('CLIENT_ID') ?: (getenv('GOOGLE_CLIENT_ID') ?: ($cfg['client_id'] ?? ''));
+    $cfg['client_secret'] = getenv('CLIENT_SECRET') ?: (getenv('GOOGLE_CLIENT_SECRET') ?: ($cfg['client_secret'] ?? ''));
+    $cfg['auth_uri'] = $cfg['auth_uri'] ?? 'https://accounts.google.com/o/oauth2/auth';
+    $cfg['token_uri'] = $cfg['token_uri'] ?? 'https://oauth2.googleapis.com/token';
+
+    if ($cfg['client_id'] === '' || $cfg['client_secret'] === '') {
+        throw new RuntimeException('Set GOOGLE_CLIENT_ID/CLIENT_ID and GOOGLE_CLIENT_SECRET/CLIENT_SECRET, or configure backend/config/google_oauth.json.');
+    }
+
+    return $cfg;
 }
 
 function getGoogleRedirectUri(): string
 {
-    return getenv('GOOGLE_REDIRECT_URI') ?: 'http://localhost:8000/api/google_auth.php?action=callback';
+    $cfg = getGoogleOAuthConfig();
+    return getenv('REDIRECT_URI')
+        ?: (getenv('GOOGLE_REDIRECT_URI') ?: ($cfg['redirect_uris'][0] ?? 'http://localhost:8000/api/google_auth.php?action=callback'));
 }
 
-function getGoogleAuthUrl(): string
+function getGoogleAuthUrl(?string $state = null): string
 {
     $cfg = getGoogleOAuthConfig();
-    $params = http_build_query([
+    $params = [
         'client_id' => $cfg['client_id'],
         'redirect_uri' => getGoogleRedirectUri(),
         'response_type' => 'code',
         'scope' => 'https://www.googleapis.com/auth/drive',
         'access_type' => 'offline',
-        'prompt' => 'consent',
+        'prompt' => 'select_account consent',
+    ];
+    $expectedEmail = trim((string)(getenv('GOOGLE_ACCOUNT_EMAIL') ?: ''));
+    if ($expectedEmail !== '') {
+        $params['login_hint'] = $expectedEmail;
+    }
+    if ($state !== null) {
+        $params['state'] = $state;
+    }
+    return ($cfg['auth_uri'] ?? 'https://accounts.google.com/o/oauth2/auth') . '?' . http_build_query($params);
+}
+
+function gdriveGetAccountEmail(string $token): ?string
+{
+    $ch = curl_init('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
-    return ($cfg['auth_uri'] ?? 'https://accounts.google.com/o/oauth2/auth') . '?' . $params;
+    $resp = curl_exec($ch);
+    $error = curl_error($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($resp === false) {
+        throw new RuntimeException('Could not verify the connected Google account: ' . $error);
+    }
+    if ($code < 200 || $code >= 300) {
+        throw new RuntimeException('Could not verify the connected Google account (HTTP ' . $code . ').');
+    }
+
+    $data = json_decode($resp, true);
+    return isset($data['user']['emailAddress']) ? strtolower((string)$data['user']['emailAddress']) : null;
 }
 
 function googleHttpPost(string $url, array $postFields): array
@@ -37,7 +91,8 @@ function googleHttpPost(string $url, array $postFields): array
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => http_build_query($postFields),
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
     ]);
     $resp = curl_exec($ch);
@@ -50,7 +105,7 @@ function googleHttpPost(string $url, array $postFields): array
     return json_decode($resp, true) ?: [];
 }
 
-function exchangeGoogleCode(PDO $pdo, string $code): array
+function exchangeGoogleCode(PDO $pdo, string $code, bool $storeForMigration = false): array
 {
     $cfg = getGoogleOAuthConfig();
     $tokenData = googleHttpPost($cfg['token_uri'] ?? 'https://oauth2.googleapis.com/token', [
@@ -65,14 +120,35 @@ function exchangeGoogleCode(PDO $pdo, string $code): array
         throw new RuntimeException($tokenData['error_description'] ?? $tokenData['error'] ?? 'Failed to obtain access token.');
     }
 
+    $accountEmail = gdriveGetAccountEmail($tokenData['access_token']);
+    $expectedEmail = strtolower(trim((string)(getenv('GOOGLE_ACCOUNT_EMAIL') ?: '')));
+    if ($expectedEmail !== '' && $accountEmail !== $expectedEmail) {
+        throw new RuntimeException('Authorized Google account does not match GOOGLE_ACCOUNT_EMAIL.');
+    }
+
     $expiresAt = date('Y-m-d H:i:s', time() + (int)($tokenData['expires_in'] ?? 3600) - 60);
     $refreshToken = $tokenData['refresh_token'] ?? null;
 
-    $pdo->exec('DELETE FROM google_tokens');
-    $stmt = $pdo->prepare(
-        'INSERT INTO google_tokens (access_token, refresh_token, expires_at) VALUES (?, ?, ?)'
-    );
-    $stmt->execute([$tokenData['access_token'], $refreshToken, $expiresAt]);
+    if ($storeForMigration) {
+        if ($accountEmail === null) {
+            throw new RuntimeException('Google did not return an account email for the authorization.');
+        }
+        if (empty($refreshToken)) {
+            throw new RuntimeException('Google did not issue a refresh token. Reauthorize with offline access before migrating.');
+        }
+        storeGooglePendingToken($pdo, $expectedEmail !== '' ? $expectedEmail : $accountEmail, [
+            'access_token' => $tokenData['access_token'],
+            'refresh_token' => $refreshToken,
+            'expires_at' => $expiresAt,
+            'account_email' => $accountEmail,
+        ]);
+    } else {
+        $pdo->exec('DELETE FROM google_tokens');
+        $stmt = $pdo->prepare(
+            'INSERT INTO google_tokens (access_token, refresh_token, expires_at) VALUES (?, ?, ?)'
+        );
+        $stmt->execute([$tokenData['access_token'], $refreshToken, $expiresAt]);
+    }
 
     return $tokenData;
 }
@@ -84,7 +160,12 @@ function getValidGoogleAccessToken(PDO $pdo, bool $forceRefresh = false): ?strin
         return $row['access_token'];
     }
 
-    $refreshToken = $row['refresh_token'] ?? (getenv('GOOGLE_REFRESH_TOKEN') ?: null);
+    $refreshToken = $row['refresh_token'] ?? null;
+    $usedEnvRefreshToken = false;
+    if (empty($refreshToken)) {
+        $refreshToken = getenv('GOOGLE_REFRESH_TOKEN') ?: null;
+        $usedEnvRefreshToken = !empty($refreshToken);
+    }
     if (empty($refreshToken)) {
         return null;
     }
@@ -99,6 +180,14 @@ function getValidGoogleAccessToken(PDO $pdo, bool $forceRefresh = false): ?strin
 
     if (empty($refreshed['access_token'])) {
         return null;
+    }
+
+    $expectedEmail = strtolower(trim((string)(getenv('GOOGLE_ACCOUNT_EMAIL') ?: '')));
+    if ($usedEnvRefreshToken && $expectedEmail !== '') {
+        $accountEmail = gdriveGetAccountEmail($refreshed['access_token']);
+        if ($accountEmail !== $expectedEmail) {
+            throw new RuntimeException('GOOGLE_REFRESH_TOKEN belongs to a different Google account than GOOGLE_ACCOUNT_EMAIL.');
+        }
     }
 
     $expiresAt = date('Y-m-d H:i:s', time() + (int)($refreshed['expires_in'] ?? 3600) - 60);
@@ -122,7 +211,8 @@ function gdriveGetOrCreateRootFolder(string $token, string $name = 'office-drive
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     $resp = curl_exec($ch);
@@ -152,7 +242,8 @@ function gdriveGetOrCreateProjectsFolder(string $token): ?string
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     $resp = curl_exec($ch);
@@ -175,7 +266,8 @@ function gdriveShareWithEmail(string $token, string $driveId, string $email, str
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
@@ -203,7 +295,8 @@ function gdriveRemovePermission(string $token, string $driveId, string $permissi
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => 'DELETE',
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     curl_exec($ch);
@@ -219,7 +312,8 @@ function gdriveSetPublicAccess(string $token, string $driveId, bool $public): bo
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_HTTPHEADER => [
                 'Authorization: Bearer ' . $token,
                 'Content-Type: application/json',
@@ -252,7 +346,8 @@ function gdriveCreateFolder(string $token, string $name, ?string $parentDriveId 
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
@@ -293,7 +388,8 @@ function gdriveUploadFile(string $token, string $localPath, string $fileName, st
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: multipart/related; boundary=' . $boundary,
@@ -318,7 +414,8 @@ function gdriveDeleteItem(string $token, string $driveId): void
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => 'DELETE',
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     curl_exec($ch);
@@ -331,7 +428,8 @@ function gdriveRenameItem(string $token, string $driveId, string $newName): bool
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => 'PATCH',
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
@@ -350,7 +448,8 @@ function gdriveCopyItem(string $token, string $driveId, string $targetParentId):
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
@@ -377,7 +476,8 @@ function gdriveMoveItem(string $token, string $driveId, string $newParentId, ?st
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => 'PATCH',
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: application/json',
@@ -396,7 +496,8 @@ function gdriveDownloadStream(string $token, string $driveId): void
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => false,
         CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     curl_exec($ch);
@@ -412,7 +513,8 @@ function gdriveListChildren(string $token, string $parentDriveId): array
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     $resp = curl_exec($ch);
@@ -431,7 +533,8 @@ function gdriveGetStorageQuota(string $token): ?array
     $ch = curl_init('https://www.googleapis.com/drive/v3/about?fields=storageQuota');
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
     ]);
     $resp = curl_exec($ch);
@@ -466,7 +569,8 @@ function gdriveInitResumableUpload(string $token, string $fileName, string $mime
         CURLOPT_POST => true,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_HEADER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_POSTFIELDS => json_encode($meta),
     ]);
@@ -488,7 +592,8 @@ function gdriveUpdateFileContent(string $token, string $driveId, string $content
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => 'PATCH',
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Authorization: Bearer ' . $token,
             'Content-Type: ' . ($mimeType ?: 'text/plain') . '; charset=UTF-8',

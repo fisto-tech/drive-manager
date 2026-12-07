@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AtSign,
   Briefcase,
@@ -66,6 +66,10 @@ function PasswordInput({ value, onChange, placeholder, required }) {
 
 export function EmployeesView({ employees, loading = false, onRefresh, onOpenFolder, notify }) {
   const [search, setSearch] = useState('');
+  const [driveStatus, setDriveStatus] = useState(null);
+  const [driveStatusLoading, setDriveStatusLoading] = useState(true);
+  const [driveActionLoading, setDriveActionLoading] = useState(false);
+  const notifyRef = useRef(notify);
   const [createOpen, setCreateOpen] = useState(false);
   const [editEmp, setEditEmp] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -80,6 +84,69 @@ export function EmployeesView({ employees, loading = false, onRefresh, onOpenFol
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [empStatus, setEmpStatus] = useState('active');
+
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
+
+  useEffect(() => {
+    let active = true;
+    api.getGoogleStatus()
+      .then((status) => {
+        if (active) setDriveStatus(status);
+      })
+      .catch((err) => notifyRef.current('error', err.message))
+      .finally(() => {
+        if (active) setDriveStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleGoogleConnect() {
+    setDriveActionLoading(true);
+    try {
+      const { url } = await api.getGoogleConnectUrl();
+      window.location.assign(url);
+    } catch (err) {
+      notify('error', err.message);
+      setDriveActionLoading(false);
+    }
+  }
+
+  async function handleDriveMigration() {
+    const confirmation = driveStatus?.migration_status === 'completed'
+      ? 'The folder migration is already complete. Activate the newly authorized Google token for this same Drive account?'
+      : 'Back up the database first. Then create the folder hierarchy in the configured Google Drive account and update its mappings? Old Google Drive files will not be changed. Their database records will be archived and removed from active listings.';
+    const confirmed = window.confirm(confirmation);
+    if (!confirmed) return;
+
+    setDriveActionLoading(true);
+    try {
+      const result = await api.migrateGoogleDrive();
+      const status = await api.getGoogleStatus();
+      setDriveStatus(status);
+      onRefresh();
+      notify(
+        'success',
+        result.already_completed
+          ? result.token_activated
+            ? 'Authorized Google Drive token activated; folder migration was already complete.'
+            : 'Google Drive folder migration is already complete.'
+          : `Drive migration complete: ${result.folders_created} folders linked; ${result.files_archived} old file records archived.`
+      );
+    } catch (err) {
+      notify('error', err.message);
+      try {
+        setDriveStatus(await api.getGoogleStatus());
+      } catch (statusError) {
+        notify('error', `Could not refresh Google Drive status: ${statusError.message}`);
+      }
+    } finally {
+      setDriveActionLoading(false);
+    }
+  }
 
   function openEditModal(emp) {
     setEditEmp(emp);
@@ -191,6 +258,63 @@ export function EmployeesView({ employees, loading = false, onRefresh, onOpenFol
           </button>
         </div>
       </div>
+
+      <section className="drive-migration-panel">
+        <div>
+          <h3>Google Drive account</h3>
+          <p>
+            {driveStatusLoading
+              ? 'Checking Google authorization...'
+              : driveStatus?.account_email
+                ? `Active: ${driveStatus.account_email}`
+                : driveStatus?.pending_account_email
+                  ? 'The current Drive account remains active until migration finishes.'
+                  : 'No Google Drive account is authorized.'}
+            {driveStatus?.pending_account_email &&
+              ` · Authorized target: ${driveStatus.pending_account_email}`}
+            {driveStatus?.expected_email && ` · Target: ${driveStatus.expected_email}`}
+          </p>
+          {driveStatus?.migration_status === 'completed' && (
+            <p className="drive-migration-success">Folder migration completed.</p>
+          )}
+          {driveStatus?.migration_status === 'in_progress' && (
+            <p className="drive-migration-warning">
+              A migration is incomplete; retrying will resume it.
+            </p>
+          )}
+          {!driveStatusLoading && !driveStatus?.expected_email && (
+            <p className="drive-migration-warning">
+              Set GOOGLE_ACCOUNT_EMAIL in backend/.env before authorizing the target account.
+            </p>
+          )}
+        </div>
+        <div className="drive-migration-actions">
+          <button
+            className="btn btn-secondary"
+            onClick={handleGoogleConnect}
+            disabled={driveActionLoading || driveStatusLoading || !driveStatus?.expected_email}
+          >
+            {driveActionLoading ? <Loader2 size={15} className="spin" /> : <ShieldCheck size={15} />}
+            {driveStatus?.pending_account_matches ? 'Reauthorize target' : 'Authorize target account'}
+          </button>
+          <button
+            className="btn btn-primary"
+            onClick={handleDriveMigration}
+            disabled={
+              driveActionLoading ||
+              driveStatusLoading ||
+              !driveStatus?.pending_account_matches
+            }
+          >
+            {driveActionLoading ? <Loader2 size={15} className="spin" /> : <FolderOpen size={15} />}
+            {driveStatus?.migration_status === 'completed'
+              ? 'Activate authorized account'
+              : driveStatus?.migration_status === 'in_progress'
+                ? 'Resume migration'
+                : 'Create folders & migrate'}
+          </button>
+        </div>
+      </section>
 
       {loading && employees.length === 0 ? (
         <div
