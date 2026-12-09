@@ -96,6 +96,43 @@ if ($method === 'GET' && $action === 'roots') {
         }
     }
 
+    // 3. 'visible_to_all = 1' folders (including nested ones) -> expose their top-level project/root folder
+    $visStmt = $pdo->query(
+        "SELECT f.id, f.name, f.parent_id, f.owner_id, f.disk_path, f.gdrive_id, f.created_at,
+                u.name AS owner_name, u.username AS owner_username
+         FROM folders f
+         JOIN users u ON u.id = f.owner_id
+         WHERE f.visible_to_all = 1"
+    );
+    $parentLookup = $pdo->prepare(
+        "SELECT f.id, f.name, f.parent_id, f.owner_id, f.disk_path, f.gdrive_id, f.created_at,
+                u.name AS owner_name, u.username AS owner_username
+         FROM folders f
+         JOIN users u ON u.id = f.owner_id
+         WHERE f.id = ? LIMIT 1"
+    );
+    foreach ($visStmt->fetchAll() as $vRow) {
+        if ((int)$vRow['owner_id'] === (int)$user['id']) {
+            continue;
+        }
+        $top = $vRow;
+        while ($top['parent_id'] !== null) {
+            $parentLookup->execute([(int)$top['parent_id']]);
+            $p = $parentLookup->fetch();
+            if (!$p) {
+                break;
+            }
+            if ($p['parent_id'] === null && strtolower($p['name']) === 'projects') {
+                break;
+            }
+            $top = $p;
+        }
+        if (!isset($seenIds[(int)$top['id']])) {
+            $seenIds[(int)$top['id']] = true;
+            $shared[] = $top;
+        }
+    }
+
     jsonResponse([
         'my_drive' => $myDrive,
         'shared_folders' => $shared,
@@ -115,16 +152,17 @@ if ($method === 'GET' && $action === 'list') {
     }
 
     if (!empty($folder['_partial_parent'])) {
-        $subStmt = $pdo->prepare(
-            "SELECT f.* FROM folders f
-             JOIN folder_permissions fp ON fp.folder_id = f.id
-             WHERE f.parent_id = ? AND fp.granted_to_user_id = ? AND fp.access_type = 'specific'
-             ORDER BY f.name ASC"
-        );
-        $subStmt->execute([$folderId, $user['id']]);
+        $subStmt = $pdo->prepare('SELECT * FROM folders WHERE parent_id = ? ORDER BY name ASC');
+        $subStmt->execute([$folderId]);
+        $visibleChildren = [];
+        foreach ($subStmt->fetchAll() as $child) {
+            if (userCanAccessFolder($pdo, $user, (int)$child['id']) !== null) {
+                $visibleChildren[] = $child;
+            }
+        }
         jsonResponse([
             'folder' => $folder,
-            'folders' => $subStmt->fetchAll(),
+            'folders' => $visibleChildren,
             'files' => [],
             'breadcrumbs' => [['id' => (int)$folder['id'], 'name' => $folder['name']]],
         ]);
@@ -263,14 +301,14 @@ if ($method === 'POST' && $action === 'create_folder') {
     $stmt = $pdo->prepare(
         'INSERT INTO folders (name, parent_id, owner_id, disk_path, gdrive_id) VALUES (?, ?, ?, ?, ?)'
     );
-    $stmt->execute([$name, $parentId, $parent['owner_id'], $diskPath, $gdriveId]);
+    $stmt->execute([$name, $parentId, (int)$user['id'], $diskPath, $gdriveId]);
 
     jsonResponse([
         'folder' => [
             'id' => (int)$pdo->lastInsertId(),
             'name' => $name,
             'parent_id' => $parentId,
-            'owner_id' => (int)$parent['owner_id'],
+            'owner_id' => (int)$user['id'],
             'disk_path' => $diskPath,
         ],
     ], 201);
@@ -728,7 +766,17 @@ function canUserDeleteItem(array $user, array $row): bool
     if ((int)($row['owner_id'] ?? 0) !== (int)$user['id']) {
         return false;
     }
-    $createdAt = strtotime((string)($row['created_at'] ?? ''));
+    $createdAtStr = (string)($row['created_at'] ?? '');
+    if ($createdAtStr === '') {
+        return false;
+    }
+    global $pdo;
+    if ($pdo instanceof PDO) {
+        $tzStmt = $pdo->prepare('SELECT TIMESTAMPDIFF(SECOND, ?, NOW()) <= 300');
+        $tzStmt->execute([$createdAtStr]);
+        return (bool)$tzStmt->fetchColumn();
+    }
+    $createdAt = strtotime($createdAtStr);
     return $createdAt !== false && (time() - $createdAt) <= 300;
 }
 

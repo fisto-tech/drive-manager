@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import FilePreviewModal from './FilePreviewModal';
-import { EmployeesView, PermissionsView } from './AdminViews';
+import { EmployeesView, PermissionsView, UploadEndpointsView } from './AdminViews';
 
 function DriveLogo({ size = 22 }) {
   return (
@@ -153,6 +153,7 @@ const TAB_TO_PATH = {
   employees: `${BASE_PATH}/employees`,
   permissions: `${BASE_PATH}/access-control`,
   requests: `${BASE_PATH}/requests`,
+  api: `${BASE_PATH}/api`,
 };
 
 function getFolderIdFromUrl() {
@@ -171,6 +172,7 @@ function getTabFromPath() {
   if (rel === 'employees') return 'employees';
   if (rel === 'access-control' || rel === 'permissions') return 'permissions';
   if (rel === 'requests') return 'requests';
+  if (rel === 'api') return 'api';
   return 'drive';
 }
 
@@ -205,6 +207,7 @@ export default function App() {
   const [sharedFolders, setSharedFolders] = useState([]);
   const [storageQuota, setStorageQuota] = useState(null);
   const [currentFolderId, setCurrentFolderId] = useState(() => getFolderIdFromUrl());
+  const [currentFolderInfo, setCurrentFolderInfo] = useState(null);
   const [breadcrumbs, setBreadcrumbs] = useState([]);
 
   const activeFolderIdRef = useRef(null);
@@ -386,11 +389,13 @@ export default function App() {
     activeFolderIdRef.current = folderId;
     const cached = folderCacheRef.current[folderId];
     if (cached && !force) {
+      setCurrentFolderInfo(cached.folder || null);
       setBreadcrumbs(cached.breadcrumbs || []);
       setSubfolders(cached.folders || []);
       setFiles(cached.files || []);
       setFolderLoading(false);
     } else {
+      setCurrentFolderInfo(null);
       setBreadcrumbs([]);
       setSubfolders([]);
       setFiles([]);
@@ -400,6 +405,7 @@ export default function App() {
       const res = await api.listFolder(folderId);
       folderCacheRef.current[folderId] = res;
       if (activeFolderIdRef.current !== folderId) return;
+      setCurrentFolderInfo(res.folder || null);
       setBreadcrumbs(res.breadcrumbs || []);
       setSubfolders(res.folders || []);
       setFiles(res.files || []);
@@ -725,7 +731,11 @@ export default function App() {
           loadRoots();
           notify('success', 'File deleted.');
         } catch (err) {
-          notify('error', err.message);
+          if (err.message?.includes('Delete window') || err.message?.includes('request deletion')) {
+            handleRequestDelete('file', fileId, name);
+          } else {
+            notify('error', err.message);
+          }
         }
       },
     });
@@ -754,7 +764,11 @@ export default function App() {
           }
           notify('success', 'Folder deleted.');
         } catch (err) {
-          notify('error', err.message);
+          if (err.message?.includes('Delete window') || err.message?.includes('request deletion')) {
+            handleRequestDelete('folder', folderId, name);
+          } else {
+            notify('error', err.message);
+          }
         }
       },
     });
@@ -824,6 +838,8 @@ export default function App() {
     if (contextMenu.x > maxX) el.style.left = `${maxX}px`;
     if (contextMenu.y > maxY) el.style.top = `${maxY}px`;
   }, [contextMenu]);
+
+  const canDeleteItem = (item) => isSuperadmin || Number(item?.owner_id) === Number(user?.id);
 
   const filteredItemsRef = useRef([]);
 
@@ -1129,6 +1145,13 @@ export default function App() {
                 <Shield size={14} />
                 Access Control
               </button>
+              <button
+                className={`top-nav-tab ${tab === 'api' ? 'active' : ''}`}
+                onClick={() => setTab('api')}
+              >
+                <Link2 size={14} />
+                API
+              </button>
             </>
           )}
           <button
@@ -1377,7 +1400,7 @@ export default function App() {
                   rootFolders.map((rf) => {
                     const isActive =
                       currentFolderId === rf.id ||
-                      (breadcrumbs.length > 0 && breadcrumbs[0].id === rf.id);
+                      breadcrumbs.some((b) => b.id === rf.id);
                     return (
                       <div
                         key={rf.id}
@@ -1582,13 +1605,13 @@ export default function App() {
                   window.addEventListener('mouseup', onUp);
                 }}
                 onDragOver={(e) => {
-                  if (draggedItem || !e.dataTransfer?.types?.includes('Files')) return;
+                  if (currentFolderInfo?._partial_parent || draggedItem || !e.dataTransfer?.types?.includes('Files')) return;
                   e.preventDefault();
                   setDragging(true);
                 }}
                 onDragLeave={() => setDragging(false)}
                 onDrop={async (e) => {
-                  if (draggedItem || !e.dataTransfer?.types?.includes('Files')) return;
+                  if (currentFolderInfo?._partial_parent || draggedItem || !e.dataTransfer?.types?.includes('Files')) return;
                   e.preventDefault();
                   setDragging(false);
                   const dropped = await extractDroppedFiles(e.dataTransfer);
@@ -1772,13 +1795,15 @@ export default function App() {
                                   Download ({selectedDriveItems.filter((x) => x.itemType === 'file').length})
                                 </button>
                               )}
-                              <button
-                                className="btn btn-primary"
-                                style={{ background: '#dc2626', borderColor: '#dc2626', padding: '5px 12px', fontSize: 12 }}
-                                onClick={handleBulkDeleteSelected}
-                              >
-                                Delete Selected ({selectedDriveItems.length})
-                              </button>
+                              {selectedDriveItems.every((x) => canDeleteItem(x.item)) && (
+                                <button
+                                  className="btn btn-primary"
+                                  style={{ background: '#dc2626', borderColor: '#dc2626', padding: '5px 12px', fontSize: 12 }}
+                                  onClick={handleBulkDeleteSelected}
+                                >
+                                  Delete Selected ({selectedDriveItems.length})
+                                </button>
+                              )}
                               <button
                                 className="btn btn-secondary"
                                 style={{ padding: '5px 10px', fontSize: 12 }}
@@ -2190,6 +2215,12 @@ export default function App() {
         </div>
       )}
 
+      {tab === 'api' && isSuperadmin && (
+        <div className="admin-page">
+          <UploadEndpointsView notify={notify} />
+        </div>
+      )}
+
       {/* Context Menu (Images 2 & 3) */}
       {marquee && (
         <div
@@ -2340,7 +2371,7 @@ export default function App() {
                 <FolderPlus size={15} /> Create folder here
               </button>
               <div className="ctx-divider" />
-              {(!contextMenu.isRoot || user?.role === 'superadmin') && (
+              {(!contextMenu.isRoot || user?.role === 'superadmin') && canDeleteItem(contextMenu.item) && (
                 <>
                   <button
                     className="ctx-item"
@@ -2417,7 +2448,7 @@ export default function App() {
               >
                 <Link2 size={15} /> Copy link
               </button>
-              {(!contextMenu.isRoot || user?.role === 'superadmin') && (
+              {(!contextMenu.isRoot || user?.role === 'superadmin') && canDeleteItem(contextMenu.item) && (
                 <>
                   <div className="ctx-divider" />
                   <button
@@ -2454,16 +2485,18 @@ export default function App() {
                 <Download size={15} /> Download
               </a>
               <div className="ctx-divider" />
-              <button
-                className="ctx-item"
-                onClick={() => {
-                  const f = contextMenu.item;
-                  setContextMenu(null);
-                  setMoveTarget({ type: 'file', id: f.id, name: f.name });
-                }}
-              >
-                <FolderInput size={15} /> Move to...
-              </button>
+              {canDeleteItem(contextMenu.item) && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    const f = contextMenu.item;
+                    setContextMenu(null);
+                    setMoveTarget({ type: 'file', id: f.id, name: f.name });
+                  }}
+                >
+                  <FolderInput size={15} /> Move to...
+                </button>
+              )}
               <button
                 className="ctx-item"
                 onClick={() => {
@@ -2475,17 +2508,19 @@ export default function App() {
               >
                 <Copy size={15} /> Make a copy
               </button>
-              <button
-                className="ctx-item"
-                onClick={() => {
-                  const f = contextMenu.item;
-                  setContextMenu(null);
-                  setClipboard({ mode: 'cut', item: { type: 'file', id: f.id, name: f.name } });
-                  notify('success', `Cut "${f.name}" â€” open target folder to paste.`);
-                }}
-              >
-                <Scissors size={15} /> Cut
-              </button>
+              {canDeleteItem(contextMenu.item) && (
+                <button
+                  className="ctx-item"
+                  onClick={() => {
+                    const f = contextMenu.item;
+                    setContextMenu(null);
+                    setClipboard({ mode: 'cut', item: { type: 'file', id: f.id, name: f.name } });
+                    notify('success', `Cut "${f.name}" â€” open target folder to paste.`);
+                  }}
+                >
+                  <Scissors size={15} /> Cut
+                </button>
+              )}
               <button
                 className="ctx-item"
                 onClick={() => {
@@ -2528,17 +2563,21 @@ export default function App() {
               >
                 <Link2 size={15} /> Copy link
               </button>
-              <div className="ctx-divider" />
-              <button
-                className="ctx-item danger"
-                onClick={() => {
-                  const f = contextMenu.item;
-                  setContextMenu(null);
-                  handleDeleteFile(f.id, f.name, f);
-                }}
-              >
-                <Trash2 size={15} /> Delete
-              </button>
+              {canDeleteItem(contextMenu.item) && (
+                <>
+                  <div className="ctx-divider" />
+                  <button
+                    className="ctx-item danger"
+                    onClick={() => {
+                      const f = contextMenu.item;
+                      setContextMenu(null);
+                      handleDeleteFile(f.id, f.name, f);
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
@@ -3328,7 +3367,11 @@ function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpd
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-card"
+        style={{ maxWidth: 460, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div className="modal-title-row">
             <span className="modal-icon-badge blue">
@@ -3346,9 +3389,9 @@ function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpd
           </button>
         </div>
 
-        <div className="access-modal-body">
+        <div className="access-modal-body" style={{ overflowY: 'auto', flex: 1 }}>
           {loading ? (
-            <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+            <div style={{ padding: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#64748b', fontSize: 13 }}>
               <Loader2 size={18} className="spin" /> Loading access settings...
             </div>
           ) : (
@@ -3440,10 +3483,14 @@ function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpd
                       return (
                         <div
                           key={emp.id}
-                          className={`access-item-row ${isGranted ? 'granted' : ''}`}
+                          className={`access-item-row ${isGranted || visibleToAll ? 'granted' : ''}`}
                         >
                           <span>{emp.name}</span>
-                          {isGranted ? (
+                          {visibleToAll ? (
+                            <span style={{ fontSize: 12, fontWeight: 600, color: '#16a34a' }}>
+                              Granted (All)
+                            </span>
+                          ) : isGranted ? (
                             <button
                               type="button"
                               className="btn-revoke"

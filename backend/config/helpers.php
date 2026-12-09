@@ -140,19 +140,52 @@ function userCanAccessFolder(PDO $pdo, array $user, int $folderId): ?array
         $currentId = $parentId !== false && $parentId !== null ? (int)$parentId : null;
     }
 
-    // Check if user has a specific grant on a direct child of this folder
-    $childGrant = $pdo->prepare(
-        "SELECT 1 FROM folder_permissions fp
-         JOIN folders cf ON cf.id = fp.folder_id
-         WHERE fp.granted_to_user_id = ? AND fp.access_type = 'specific' AND cf.parent_id = ?
-         LIMIT 1"
-    );
-    $childGrant->execute([$user['id'], $folderId]);
-    if ($childGrant->fetch()) {
+    if (userHasDescendantAccess($pdo, (int)$user['id'], $folderId)) {
         $folder['_partial_parent'] = true;
         return $folder;
     }
 
     return null;
+}
+
+function userHasDescendantAccess(PDO $pdo, int $userId, int $folderId): bool
+{
+    $frontier = [$folderId];
+    $visited = [$folderId => true];
+    while (!empty($frontier)) {
+        $placeholders = implode(',', array_fill(0, count($frontier), '?'));
+        $stmt = $pdo->prepare("SELECT id, visible_to_all FROM folders WHERE parent_id IN ($placeholders)");
+        $stmt->execute($frontier);
+        $children = $stmt->fetchAll();
+        if (empty($children)) {
+            return false;
+        }
+        $nextIds = [];
+        foreach ($children as $ch) {
+            $cid = (int)$ch['id'];
+            if (!empty($ch['visible_to_all'])) {
+                return true;
+            }
+            if (empty($visited[$cid])) {
+                $visited[$cid] = true;
+                $nextIds[] = $cid;
+            }
+        }
+        if (empty($nextIds)) {
+            return false;
+        }
+        $ph = implode(',', array_fill(0, count($nextIds), '?'));
+        $permStmt = $pdo->prepare(
+            "SELECT 1 FROM folder_permissions
+             WHERE granted_to_user_id = ? AND access_type = 'specific' AND folder_id IN ($ph)
+             LIMIT 1"
+        );
+        $permStmt->execute(array_merge([$userId], $nextIds));
+        if ($permStmt->fetch()) {
+            return true;
+        }
+        $frontier = $nextIds;
+    }
+    return false;
 }
 

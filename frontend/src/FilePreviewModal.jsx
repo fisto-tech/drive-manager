@@ -48,7 +48,92 @@ function getPreviewKind(name = '', mime = '') {
   if (mime.startsWith('video/') || VIDEO_EXTS.test(lower)) return 'video';
   if (mime.startsWith('audio/') || AUDIO_EXTS.test(lower)) return 'audio';
   if (mime.startsWith('text/') || TEXT_EXTS.test(lower)) return 'text';
+  if (lower.endsWith('.odt') || mime === 'application/vnd.oasis.opendocument.text') return 'odt';
   return 'unsupported';
+}
+
+function OdtPreview({ url }) {
+  const [paragraphs, setParagraphs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+
+    fetch(url, { credentials: 'include' })
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load ODT file');
+        return res.arrayBuffer();
+      })
+      .then((buf) => JSZip.loadAsync(buf))
+      .then((zip) => {
+        const contentFile = zip.file('content.xml');
+        if (!contentFile) throw new Error('Invalid ODT document');
+        return contentFile.async('string');
+      })
+      .then((xmlStr) => {
+        if (cancelled) return;
+        const doc = new DOMParser().parseFromString(xmlStr, 'text/xml');
+        const nodes = doc.querySelectorAll('p, h');
+        const list = [];
+        nodes.forEach((n) => {
+          const tag = n.localName;
+          const text = n.textContent || '';
+          if (text.trim() !== '' || tag === 'p') {
+            list.push({ isHeading: tag === 'h', text });
+          }
+        });
+        setParagraphs(list);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || 'Could not preview ODT file.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  if (loading) return <div style={{ color: '#64748b', padding: 24 }}>Loading ODT preview...</div>;
+  if (error) return <div style={{ color: '#dc2626', padding: 24 }}>{error}</div>;
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        maxHeight: '70vh',
+        overflowY: 'auto',
+        background: '#fff',
+        padding: '24px 32px',
+        borderRadius: 8,
+        border: '1px solid var(--border)',
+        textAlign: 'left',
+        lineHeight: 1.6,
+        color: '#1e293b',
+      }}
+    >
+      {paragraphs.length === 0 ? (
+        <div style={{ color: '#64748b' }}>Empty document.</div>
+      ) : (
+        paragraphs.map((p, i) =>
+          p.isHeading ? (
+            <h3 key={i} style={{ margin: '14px 0 6px', fontSize: 16, fontWeight: 700 }}>
+              {p.text}
+            </h3>
+          ) : (
+            <p key={i} style={{ margin: '0 0 10px', fontSize: 14, minHeight: 14 }}>
+              {p.text}
+            </p>
+          )
+        )
+      )}
+    </div>
+  );
 }
 
 function VideoPreview({ url, downloadUrl, fileName }) {
@@ -1079,6 +1164,8 @@ export default function FilePreviewModal({ file, onClose, onSaved }) {
             <audio src={previewUrl} controls style={{ width: '100%', maxWidth: 480 }} />
           ) : kind === 'text' ? (
             <TextViewer url={previewUrl} fileId={file.id} onSaved={onSaved} />
+          ) : kind === 'odt' ? (
+            <OdtPreview url={previewUrl} />
           ) : (
             <div style={{ textAlign: 'center', color: '#64748b' }}>
               <p style={{ marginBottom: 14 }}>Preview not available for this file type.</p>

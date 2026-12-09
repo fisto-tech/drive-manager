@@ -3,10 +3,12 @@ import {
   AtSign,
   Briefcase,
   Check,
+  Copy,
   Eye,
   EyeOff,
   Folder,
   FolderOpen,
+  Key,
   Loader2,
   Lock,
   Pencil,
@@ -23,9 +25,9 @@ import {
 import { api } from './api';
 
 function formatDate(dateStr) {
-  if (!dateStr) return '—';
+  if (!dateStr) return 'â€”';
   const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return 'â€”';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
@@ -271,8 +273,8 @@ export function EmployeesView({ employees, loading = false, onRefresh, onOpenFol
                   ? 'The current Drive account remains active until migration finishes.'
                   : 'No Google Drive account is authorized.'}
             {driveStatus?.pending_account_email &&
-              ` · Authorized target: ${driveStatus.pending_account_email}`}
-            {driveStatus?.expected_email && ` · Target: ${driveStatus.expected_email}`}
+              ` Â· Authorized target: ${driveStatus.pending_account_email}`}
+            {driveStatus?.expected_email && ` Â· Target: ${driveStatus.expected_email}`}
           </p>
           {driveStatus?.migration_status === 'completed' && (
             <p className="drive-migration-success">Folder migration completed.</p>
@@ -398,7 +400,7 @@ export function EmployeesView({ employees, loading = false, onRefresh, onOpenFol
                   {emp.designation ? (
                     <span className="pill-blue">{emp.designation}</span>
                   ) : (
-                    <span style={{ color: 'var(--text-muted)' }}>—</span>
+                    <span style={{ color: 'var(--text-muted)' }}>â€”</span>
                   )}
                 </td>
                 <td>
@@ -1250,6 +1252,365 @@ export function PermissionsView({ employees, permissions, loading = false, onRef
         </div>
       )}
       </>
+      )}
+    </div>
+  );
+}
+
+export function UploadEndpointsView({ notify }) {
+  const [endpoints, setEndpoints] = useState([]);
+  const [folders, setFolders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [folderId, setFolderId] = useState('');
+  const [selectedFolderPath, setSelectedFolderPath] = useState('');
+  const [browseParentId, setBrowseParentId] = useState(null);
+  const [folderSearch, setFolderSearch] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await api.getUploadEndpoints();
+      setEndpoints(res.endpoints || []);
+      const allFolders = res.folders || [];
+      setFolders(allFolders);
+      if (!folderId && allFolders.length) {
+        const firstRoot = allFolders.find((f) => f.parent_id === null) || allFolders[0];
+        setFolderId(String(firstRoot.id));
+        setSelectedFolderPath(firstRoot.name);
+      }
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleCreate(e) {
+    e.preventDefault();
+    if (!name.trim() || !folderId || !password) return;
+    setCreating(true);
+    try {
+      await api.createUploadEndpoint({
+        name: name.trim(),
+        folder_id: Number(folderId),
+        password,
+      });
+      setName('');
+      setPassword('');
+      notify('success', 'Upload endpoint created.');
+      await load();
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  function copyText(text, label) {
+    navigator.clipboard.writeText(text);
+    notify('success', `${label} copied to clipboard.`);
+  }
+
+  return (
+    <div style={{ padding: '28px 36px', maxWidth: 1100, margin: '0 auto', width: '100%' }}>
+      <div style={{ marginBottom: 20 }}>
+        <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>Upload API Endpoints</h2>
+        <p style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+          Create password-protected PHP upload links for external apps to upload files directly into a specific folder.
+        </p>
+      </div>
+
+      <form
+        onSubmit={handleCreate}
+        autoComplete="off"
+        style={{
+          background: '#fff',
+          border: '1px solid var(--border)',
+          borderRadius: 12,
+          padding: 20,
+          marginBottom: 24,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 16,
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(200px, 1fr) minmax(200px, 1fr) auto',
+            gap: 12,
+            alignItems: 'end',
+          }}
+        >
+          <div>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              Endpoint Name
+            </label>
+            <input
+              className="input"
+              name="endpoint_name"
+              autoComplete="off"
+              placeholder="e.g. Website Contact Form"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              Upload Password
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                className="input"
+                name="endpoint_password"
+                autoComplete="new-password"
+                type={showPass ? 'text' : 'password'}
+                placeholder="Set endpoint password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                style={{ width: '100%', paddingRight: 34 }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass((s) => !s)}
+                style={{
+                  position: 'absolute',
+                  right: 8,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: '#64748b',
+                  cursor: 'pointer',
+                }}
+              >
+                {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+          </div>
+          <button className="btn btn-primary" type="submit" disabled={creating} style={{ height: 38, padding: '0 18px' }}>
+            <Plus size={15} /> {creating ? 'Creating...' : 'Create Endpoint'}
+          </button>
+        </div>
+
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>Target Folder</span>
+              {selectedFolderPath && (
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: '#1d4ed8',
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                  }}
+                >
+                  Selected: {selectedFolderPath}
+                </span>
+              )}
+            </div>
+            <input
+              className="input"
+              placeholder="Filter folders..."
+              value={folderSearch}
+              onChange={(e) => setFolderSearch(e.target.value)}
+              style={{ width: 200, height: 30, fontSize: 12, padding: '0 10px' }}
+            />
+          </div>
+          <div
+            style={{
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              background: '#f8fafc',
+              padding: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8, fontSize: 12 }}>
+              <button
+                type="button"
+                className="crumb-btn"
+                onClick={() => setBrowseParentId(null)}
+              >
+                All Roots
+              </button>
+              {(() => {
+                const trail = [];
+                let curr = folders.find((f) => f.id === browseParentId);
+                while (curr) {
+                  trail.unshift(curr);
+                  curr = curr.parent_id ? folders.find((f) => f.id === curr.parent_id) : null;
+                }
+                return trail.map((b) => (
+                  <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span>&rsaquo;</span>
+                    <button
+                      type="button"
+                      className="crumb-btn"
+                      onClick={() => {
+                        setBrowseParentId(b.id);
+                        setFolderId(String(b.id));
+                        setSelectedFolderPath(b.name);
+                      }}
+                    >
+                      {b.name}
+                    </button>
+                  </span>
+                ));
+              })()}
+            </div>
+            <div style={{ maxHeight: 190, overflowY: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 6 }}>
+              {folders
+                .filter((f) => (browseParentId === null ? f.parent_id === null : Number(f.parent_id) === Number(browseParentId)))
+                .filter((f) => !folderSearch.trim() || f.name.toLowerCase().includes(folderSearch.trim().toLowerCase()))
+                .map((f) => {
+                  const isSel = String(f.id) === String(folderId);
+                  return (
+                    <div
+                      key={f.id}
+                      onClick={() => {
+                        setFolderId(String(f.id));
+                        setSelectedFolderPath(f.name);
+                      }}
+                      onDoubleClick={() => {
+                        setBrowseParentId(f.id);
+                        setFolderId(String(f.id));
+                        setSelectedFolderPath(f.name);
+                        setFolderSearch('');
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '7px 10px',
+                        borderRadius: 6,
+                        cursor: 'pointer',
+                        fontSize: 12,
+                        fontWeight: isSel ? 600 : 400,
+                        background: isSel ? '#dbeafe' : '#fff',
+                        border: isSel ? '1px solid #1a73e8' : '1px solid var(--border)',
+                      }}
+                      title="Click to select, double-click to open"
+                    >
+                      <Folder size={14} color="#f59e0b" />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      </form>
+
+      {loading ? (
+        <div style={{ padding: 32, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+          <Loader2 size={18} className="spin" /> Loading endpoints...
+        </div>
+      ) : endpoints.length === 0 ? (
+        <div className="empty-state">No upload endpoints created yet.</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {endpoints.map((ep) => {
+            const url = api.getPublicUploadUrl(ep.token);
+            const snippet = `const fd = new FormData();\nfd.append('file', fileInput.files[0]);\nfd.append('password', 'YOUR_PASSWORD');\nawait fetch('${url}', { method: 'POST', body: fd });`;
+            return (
+              <div
+                key={ep.id}
+                style={{
+                  background: '#fff',
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: 16,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Key size={16} color="#1a73e8" />
+                    <span style={{ fontWeight: 600, fontSize: 15 }}>{ep.name}</span>
+                    <span style={{ fontSize: 12, color: '#64748b' }}>
+                      &rarr; Folder: <strong>{ep.folder_name || `#${ep.folder_id}`}</strong>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      className={`btn ${Number(ep.is_active) ? 'btn-secondary' : 'btn-primary'}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={async () => {
+                        await api.toggleUploadEndpoint(ep.id);
+                        load();
+                      }}
+                    >
+                      {Number(ep.is_active) ? 'Active (Pause)' : 'Paused (Enable)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-revoke"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={async () => {
+                        await api.deleteUploadEndpoint(ep.id);
+                        notify('success', 'Endpoint deleted.');
+                        load();
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    background: '#f8fafc',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    overflowX: 'auto',
+                  }}
+                >
+                  <span style={{ flex: 1, whiteSpace: 'nowrap' }}>POST {url}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: 11 }}
+                    onClick={() => copyText(url, 'Endpoint URL')}
+                  >
+                    <Copy size={12} /> Copy URL
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: 11 }}
+                    onClick={() => copyText(snippet, 'JS Snippet')}
+                  >
+                    <Copy size={12} /> Copy JS Snippet
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );

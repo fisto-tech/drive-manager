@@ -237,5 +237,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
+  getUploadEndpoints: () => request('/upload_endpoint.php'),
+  createUploadEndpoint: (payload) =>
+    request('/upload_endpoint.php?action=create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  toggleUploadEndpoint: (id) =>
+    request('/upload_endpoint.php?action=toggle', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  deleteUploadEndpoint: (id) =>
+    request(`/upload_endpoint.php?id=${id}`, {
+      method: 'DELETE',
+    }),
+  getPublicUploadUrl: (token) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const base = API_BASE.startsWith('http') ? API_BASE : `${origin}${API_BASE}`;
+    return `${base}/upload_endpoint.php?token=${encodeURIComponent(token)}`;
+  },
 };
 
