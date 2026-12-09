@@ -156,8 +156,13 @@ export const api = {
       xhr.send(file);
     });
   },
-  getDownloadUrl: (fileId, name = '') =>
-    `${API_BASE}/files.php?action=download&file_id=${encodeURIComponent(fileId)}&name=${encodeURIComponent(name)}`,
+  getDownloadUrl: (fileId, name = '', mime = '') => {
+    const finalName =
+      mime === 'application/pdf' && name && !name.toLowerCase().endsWith('.pdf')
+        ? `${name}.pdf`
+        : name;
+    return `${API_BASE}/files.php?action=download&file_id=${encodeURIComponent(fileId)}&name=${encodeURIComponent(finalName)}&mime=${encodeURIComponent(mime)}`;
+  },
   getPreviewUrl: (fileId, name = '', mime = '') =>
     `${API_BASE}/files.php?action=download&file_id=${encodeURIComponent(fileId)}&name=${encodeURIComponent(name)}&mime=${encodeURIComponent(mime)}&inline=1`,
   deleteFile: (fileId) =>

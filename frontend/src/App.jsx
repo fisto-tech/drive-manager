@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import {
   AlertCircle,
   Bell,
@@ -839,6 +840,47 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [tab]);
 
+  async function addFolderToZip(zipFolder, folderId) {
+    const res = await api.listFolder(folderId);
+    for (const file of res.files || []) {
+      const r = await fetch(api.getDownloadUrl(file.id, file.name, file.mime_type), {
+        credentials: 'include',
+      });
+      if (!r.ok) throw new Error(`Failed to fetch ${file.name}`);
+      const blob = await r.blob();
+      const zipName =
+        file.mime_type === 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')
+          ? `${file.name}.pdf`
+          : file.name;
+      zipFolder.file(zipName, blob);
+    }
+    for (const sub of res.folders || []) {
+      const subZip = zipFolder.folder(sub.name);
+      await addFolderToZip(subZip, sub.id);
+    }
+  }
+
+  async function handleDownloadFolderZip(folder) {
+    try {
+      notify('info', `Preparing ZIP for "${folder.name}"...`);
+      const zip = new JSZip();
+      const rootZip = zip.folder(folder.name);
+      await addFolderToZip(rootZip, folder.id);
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${folder.name}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      notify('success', `Downloaded "${folder.name}.zip".`);
+    } catch (err) {
+      notify('error', err.message || 'Failed to download folder.');
+    }
+  }
+
   function handleDropOnFolder(targetFolder) {
     if (!draggedItem || !targetFolder) return;
     if (draggedItem.type === 'folder' && draggedItem.id === targetFolder.id) return;
@@ -1290,7 +1332,36 @@ export default function App() {
                 )}
               </div>
 
-              <div className="sidebar-folder-list">
+              {isProjectsView && projectsFolder && (
+                <div style={{ padding: '0 10px 6px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className={`sidebar-folder-item ${currentFolderId === projectsFolder.id ? 'active' : ''}`}
+                    style={{ width: '100%', border: 'none', background: currentFolderId === projectsFolder.id ? undefined : 'transparent', textAlign: 'left' }}
+                    onClick={() => {
+                      setCurrentFolderId(projectsFolder.id);
+                      setSelectedKey(null);
+                      setSelectedDriveItems([]);
+                      setMobileSidebarOpen(false);
+                    }}
+                  >
+                    <YellowFolderIcon size={16} />
+                    <span className="sidebar-folder-name">All Folders</span>
+                  </button>
+                </div>
+              )}
+
+              <div
+                className="sidebar-folder-list"
+                onClick={(e) => {
+                  if (isProjectsView && projectsFolder && !e.target.closest('.sidebar-folder-item')) {
+                    setCurrentFolderId(projectsFolder.id);
+                    setSelectedKey(null);
+                    setSelectedDriveItems([]);
+                    setMobileSidebarOpen(false);
+                  }
+                }}
+              >
                 {(rootsLoading || (isProjectsView && projectsSidebarLoading)) && rootFolders.length === 0 ? (
                   Array.from({ length: 6 }).map((_, i) => (
                     <div key={i} className="skeleton-sidebar-row">
@@ -1623,6 +1694,85 @@ export default function App() {
                           {!deleteProgress && (
                             <div style={{ display: 'flex', gap: 8 }}>
                               <button
+                                className="btn btn-secondary"
+                                style={{ padding: '5px 12px', fontSize: 12 }}
+                                onClick={() => {
+                                  const first = selectedDriveItems[0];
+                                  if (first) {
+                                    setMoveTarget({
+                                      type: first.itemType,
+                                      id: first.id,
+                                      name: `${selectedDriveItems.length} selected items`,
+                                    });
+                                  }
+                                }}
+                              >
+                                Move to...
+                              </button>
+                              {selectedDriveItems.some((x) => x.itemType === 'file') && (
+                                <button
+                                  className="btn btn-secondary"
+                                  style={{ padding: '5px 12px', fontSize: 12 }}
+                                  onClick={() => {
+                                    const selectedFiles = selectedDriveItems.filter((x) => x.itemType === 'file');
+                                    setDialog({
+                                      mode: 'confirm',
+                                      title: `Download ${selectedFiles.length} Files`,
+                                      message: 'How would you like to download the selected files?',
+                                      secondaryLabel: 'Download Separately',
+                                      onSecondary: () => {
+                                        selectedFiles.forEach((f, idx) => {
+                                          setTimeout(() => {
+                                            const a = document.createElement('a');
+                                            a.href = api.getDownloadUrl(f.id, f.name, f.item?.mime_type);
+                                            a.download =
+                                              f.item?.mime_type === 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')
+                                                ? `${f.name}.pdf`
+                                                : f.name;
+                                            document.body.appendChild(a);
+                                            a.click();
+                                            a.remove();
+                                          }, idx * 250);
+                                        });
+                                      },
+                                      confirmLabel: 'Download as ZIP',
+                                      onConfirm: async () => {
+                                        try {
+                                          notify('info', `Preparing ZIP for ${selectedFiles.length} files...`);
+                                          const zip = new JSZip();
+                                          for (const f of selectedFiles) {
+                                            const res = await fetch(api.getDownloadUrl(f.id, f.name, f.item?.mime_type), {
+                                              credentials: 'include',
+                                            });
+                                            if (!res.ok) throw new Error(`Failed to fetch ${f.name}`);
+                                            const blob = await res.blob();
+                                            const zipName =
+                                              f.item?.mime_type === 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')
+                                                ? `${f.name}.pdf`
+                                                : f.name;
+                                            zip.file(zipName, blob);
+                                          }
+                                          const zipBlob = await zip.generateAsync({ type: 'blob' });
+                                          const url = URL.createObjectURL(zipBlob);
+                                          const a = document.createElement('a');
+                                          a.href = url;
+                                          a.download = 'selected-files.zip';
+                                          document.body.appendChild(a);
+                                          a.click();
+                                          a.remove();
+                                          URL.revokeObjectURL(url);
+                                          notify('success', 'ZIP download started.');
+                                        } catch (err) {
+                                          notify('error', err.message || 'Failed to create ZIP.');
+                                        }
+                                      },
+                                    });
+                                  }}
+                                >
+                                  Download ({selectedDriveItems.filter((x) => x.itemType === 'file').length})
+                                </button>
+                              )}
+                              <button
                                 className="btn btn-primary"
                                 style={{ background: '#dc2626', borderColor: '#dc2626', padding: '5px 12px', fontSize: 12 }}
                                 onClick={handleBulkDeleteSelected}
@@ -1764,15 +1914,7 @@ export default function App() {
                           }
                         >
                           <div className="drive-card-preview">
-                            {isImage ? (
-                              <img
-                                src={api.getPreviewUrl(file.id, file.name, file.mime_type)}
-                                alt={file.name}
-                                loading="lazy"
-                              />
-                            ) : (
-                              getFileIcon(file.mime_type, file.name, 42)
-                            )}
+                            <FileCardThumbnail file={file} isImage={isImage} />
                           </div>
                           <div className="drive-card-footer">
                             <div style={{ minWidth: 0, flex: 1 }}>
@@ -1810,6 +1952,7 @@ export default function App() {
                       <tr>
                         <th>Name</th>
                         <th>Modified</th>
+                        <th>Type</th>
                         <th>Size</th>
                         <th style={{ width: 44 }}></th>
                       </tr>
@@ -1838,7 +1981,8 @@ export default function App() {
                               </div>
                             </td>
                             <td>{formatDate(folder.modified_at || folder.created_at)}</td>
-                            <td>â€”</td>
+                            <td>Folder</td>
+                            <td>&mdash;</td>
                             <td style={{ textAlign: 'right' }}>
                               <button
                                 className="drive-card-dots"
@@ -1877,6 +2021,7 @@ export default function App() {
                               </div>
                             </td>
                             <td>{formatDate(file.modified_at || file.created_at)}</td>
+                            <td>{getFileTypeLabel(file)}</td>
                             <td>{formatBytes(file.size)}</td>
                             <td style={{ textAlign: 'right' }}>
                               <button
@@ -2157,6 +2302,16 @@ export default function App() {
                 onClick={() => {
                   const f = contextMenu.item;
                   setContextMenu(null);
+                  handleDownloadFolderZip(f);
+                }}
+              >
+                <Download size={15} /> Download
+              </button>
+              <button
+                className="ctx-item"
+                onClick={() => {
+                  const f = contextMenu.item;
+                  setContextMenu(null);
                   uploadTargetFolderRef.current = f.id;
                   fileInputRef.current?.click();
                 }}
@@ -2293,7 +2448,7 @@ export default function App() {
               <a
                 className="ctx-item"
                 style={{ textDecoration: 'none' }}
-                href={api.getDownloadUrl(contextMenu.item.id, contextMenu.item.name)}
+                href={api.getDownloadUrl(contextMenu.item.id, contextMenu.item.name, contextMenu.item.mime_type)}
                 onClick={() => setContextMenu(null)}
               >
                 <Download size={15} /> Download
@@ -2536,12 +2691,28 @@ export default function App() {
           onClose={() => setMoveTarget(null)}
           onMove={async (targetFolderId) => {
             try {
-              await api.moveItem(moveTarget.type, moveTarget.id, targetFolderId);
+              const isMovingSelected =
+                selectedDriveItems.length > 1 &&
+                selectedDriveItems.some((x) => x.itemType === moveTarget.type && x.id === moveTarget.id);
+              const itemsToMove = isMovingSelected
+                ? selectedDriveItems
+                    .filter((x) => !(x.itemType === 'folder' && x.id === targetFolderId))
+                    .map((x) => ({ type: x.itemType, id: x.id, name: x.name }))
+                : [moveTarget];
+
+              for (const item of itemsToMove) {
+                await api.moveItem(item.type, item.id, targetFolderId);
+              }
               setMoveTarget(null);
               setSelectedDriveItems([]);
               setSelectedKey(null);
               loadFolder(currentFolderId, true);
-              notify('success', `Moved "${moveTarget.name}" successfully.`);
+              notify(
+                'success',
+                itemsToMove.length > 1
+                  ? `Moved ${itemsToMove.length} items successfully.`
+                  : `Moved "${itemsToMove[0].name}" successfully.`
+              );
             } catch (err) {
               notify('error', err.message);
             }
@@ -2925,7 +3096,7 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setDialog(null)}>
           <form
             className="modal-card"
-            style={{ maxWidth: 400 }}
+            style={{ maxWidth: dialog.secondaryLabel ? 460 : 400 }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
@@ -2972,6 +3143,19 @@ export default function App() {
                 <button type="button" className="btn btn-secondary" onClick={() => setDialog(null)}>
                   Cancel
                 </button>
+                {dialog.secondaryLabel && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={async () => {
+                      const d = dialog;
+                      setDialog(null);
+                      if (d.onSecondary) await d.onSecondary();
+                    }}
+                  >
+                    {dialog.secondaryLabel}
+                  </button>
+                )}
                 <button
                   type="submit"
                   className={`btn ${dialog.danger ? 'btn-revoke' : 'btn-primary'}`}
@@ -3333,6 +3517,65 @@ function PasswordInput({ value, onChange, placeholder, required }) {
       >
         {show ? <EyeOff size={16} /> : <Eye size={16} />}
       </button>
+    </div>
+  );
+}
+
+function getFileTypeLabel(file) {
+  const name = file?.name || '';
+  const dotIdx = name.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < name.length - 1) {
+    return name.slice(dotIdx + 1).toUpperCase();
+  }
+  if (file?.mime_type) {
+    const parts = file.mime_type.split('/');
+    return (parts[1] || parts[0]).toUpperCase();
+  }
+  return 'File';
+}
+
+function FileCardThumbnail({ file, isImage }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const isVideo =
+    (file.mime_type || '').startsWith('video/') ||
+    /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(file.name);
+  const src =
+    file.thumbnail_link ||
+    (isImage ? api.getPreviewUrl(file.id, file.name, file.mime_type) : '');
+
+  if (!src || imgFailed) {
+    return getFileIcon(file.mime_type, file.name, 42);
+  }
+
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <img
+        src={src}
+        alt={file.name}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+      />
+      {isVideo && (
+        <div
+          style={{
+            position: 'absolute',
+            width: 34,
+            height: 34,
+            borderRadius: '50%',
+            background: 'rgba(15, 23, 42, 0.65)',
+            color: '#fff',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 13,
+            pointerEvents: 'none',
+          }}
+        >
+          ▶
+        </div>
+      )}
     </div>
   );
 }

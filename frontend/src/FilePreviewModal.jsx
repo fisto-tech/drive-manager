@@ -89,7 +89,7 @@ function VideoPreview({ url, downloadUrl, fileName }) {
   );
 }
 
-function HeicImagePreview({ url, alt }) {
+function HeicImagePreview({ url, thumbnailLink, alt }) {
   const [objectUrl, setObjectUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -113,7 +113,12 @@ function HeicImagePreview({ url, alt }) {
         setObjectUrl(createdUrl);
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message || 'Could not preview HEIC image.');
+        if (cancelled) return;
+        if (thumbnailLink) {
+          setObjectUrl(thumbnailLink.replace(/=s\d+$/, '=s1600'));
+        } else {
+          setError(err.message || 'Could not preview HEIC image.');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -123,11 +128,11 @@ function HeicImagePreview({ url, alt }) {
       cancelled = true;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [url]);
+  }, [url, thumbnailLink]);
 
   if (loading) return <div style={{ color: '#64748b', padding: 24 }}>Converting HEIC preview...</div>;
   if (error) return <div style={{ color: '#dc2626', padding: 24 }}>{error}</div>;
-  return <img src={objectUrl} alt={alt} />;
+  return <img src={objectUrl} alt={alt} referrerPolicy="no-referrer" />;
 }
 
 function GoogleModelViewer({ url, fileName }) {
@@ -1062,7 +1067,7 @@ export default function FilePreviewModal({ file, onClose, onSaved }) {
             <Model3DViewer url={previewUrl} fileName={file.name} />
           ) : kind === 'image' ? (
             /\.(heic|heif)$/i.test(file.name) ? (
-              <HeicImagePreview url={previewUrl} alt={file.name} />
+              <HeicImagePreview url={previewUrl} thumbnailLink={file.thumbnail_link} alt={file.name} />
             ) : (
               <img src={previewUrl} alt={file.name} />
             )

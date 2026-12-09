@@ -550,9 +550,13 @@ if ($method === 'GET' && $action === 'download') {
     $token = getValidGoogleAccessToken($pdo);
     if (!ctype_digit($fileId) && $token) {
         $name = basename((string)($_GET['name'] ?? 'download'));
+        $mime = !empty($_GET['mime']) ? $_GET['mime'] : 'application/octet-stream';
+        if ($mime === 'application/pdf' && !preg_match('/\.pdf$/i', $name)) {
+            $name .= '.pdf';
+        }
         header('Content-Description: File Transfer');
         header('Accept-Ranges: bytes');
-        header('Content-Type: ' . (!empty($_GET['mime']) ? $_GET['mime'] : 'application/octet-stream'));
+        header('Content-Type: ' . $mime);
         header("Content-Disposition: {$disposition}; filename=\"{$name}\"");
         gdriveDownloadStream($token, $fileId);
         exit;
