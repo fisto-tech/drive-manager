@@ -6,3 +6,5 @@ backend/storage/
 backend/config/google_oauth.json
 
 *.zip
+
+backend/api/deploy.php

@@ -492,6 +492,12 @@ function gdriveMoveItem(string $token, string $driveId, string $newParentId, ?st
 
 function gdriveDownloadStream(string $token, string $driveId): void
 {
+    @set_time_limit(0);
+    while (ob_get_level() > 0) {
+        @ob_end_flush();
+    }
+    header('X-Accel-Buffering: no');
+
     $headers = ['Authorization: Bearer ' . $token];
     $rangeHeader = $_SERVER['HTTP_RANGE'] ?? '';
     if ($rangeHeader !== '') {
@@ -505,6 +511,11 @@ function gdriveDownloadStream(string $token, string $driveId): void
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_WRITEFUNCTION => function ($curl, $data) {
+            echo $data;
+            flush();
+            return strlen($data);
+        },
         CURLOPT_HEADERFUNCTION => function ($curl, $headerLine) {
             $trimmed = trim($headerLine);
             if ($trimmed === '') {

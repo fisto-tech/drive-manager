@@ -122,7 +122,7 @@ function userCanAccessFolder(PDO $pdo, array $user, int $folderId): ?array
         return $folder;
     }
 
-    // Check 'specific' permission on this folder or any ancestor folder
+    // Check 'specific' permission or 'visible_to_all' on this folder or any ancestor folder
     $currentId = $folderId;
     while ($currentId !== null) {
         $permSpec = $pdo->prepare(
@@ -134,10 +134,16 @@ function userCanAccessFolder(PDO $pdo, array $user, int $folderId): ?array
             return $folder;
         }
 
-        $parentStmt = $pdo->prepare('SELECT parent_id FROM folders WHERE id = ?');
+        $parentStmt = $pdo->prepare('SELECT parent_id, visible_to_all FROM folders WHERE id = ?');
         $parentStmt->execute([$currentId]);
-        $parentId = $parentStmt->fetchColumn();
-        $currentId = $parentId !== false && $parentId !== null ? (int)$parentId : null;
+        $row = $parentStmt->fetch();
+        if (!$row) {
+            break;
+        }
+        if ($currentId !== $folderId && !empty($row['visible_to_all'])) {
+            return $folder;
+        }
+        $currentId = $row['parent_id'] !== null ? (int)$row['parent_id'] : null;
     }
 
     if (userHasDescendantAccess($pdo, (int)$user['id'], $folderId)) {

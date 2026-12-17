@@ -1545,7 +1545,17 @@ export default function App() {
                     </button>
                   )}
                   <span className="items-count">
-                    {totalVisibleItems} items{currentTotalBytes > 0 ? ` · ${formatBytes(currentTotalBytes)}` : ''}
+                    {(() => {
+                      const parts = [];
+                      if (filteredFolders.length > 0) {
+                        parts.push(`${filteredFolders.length} ${filteredFolders.length === 1 ? 'folder' : 'folders'}`);
+                      }
+                      if (filteredFiles.length > 0) {
+                        parts.push(`${filteredFiles.length} ${filteredFiles.length === 1 ? 'file' : 'files'}`);
+                      }
+                      const label = parts.length > 0 ? parts.join(', ') : '0 items';
+                      return `${label}${currentTotalBytes > 0 ? ` · ${formatBytes(currentTotalBytes)}` : ''}`;
+                    })()}
                   </span>
                 </div>
               </div>
@@ -1875,7 +1885,59 @@ export default function App() {
                           }
                         >
                           <div className="drive-card-preview">
-                            <YellowFolderIcon size={54} />
+                            {(() => {
+                              const cached = folderCacheRef.current[folder.id];
+                              const previewFile = cached?.files?.find((f) => f.thumbnail_link);
+                              if (!previewFile) return <YellowFolderIcon size={54} />;
+                              return (
+                                <div style={{ position: 'relative', width: 64, height: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                  <div
+                                    style={{
+                                      position: 'absolute',
+                                      top: 2,
+                                      left: 6,
+                                      width: 24,
+                                      height: 10,
+                                      background: '#eab308',
+                                      borderRadius: '4px 4px 0 0',
+                                    }}
+                                  />
+                                  <div
+                                    style={{
+                                      position: 'absolute',
+                                      top: 8,
+                                      left: 4,
+                                      right: 4,
+                                      bottom: 4,
+                                      background: '#fef08a',
+                                      border: '1px solid #eab308',
+                                      borderRadius: 6,
+                                      overflow: 'hidden',
+                                    }}
+                                  >
+                                    <img
+                                      src={previewFile.thumbnail_link}
+                                      alt=""
+                                      referrerPolicy="no-referrer"
+                                      style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.9 }}
+                                    />
+                                  </div>
+                                  <div
+                                    style={{
+                                      position: 'absolute',
+                                      top: 20,
+                                      left: 2,
+                                      right: 2,
+                                      bottom: 2,
+                                      background: 'linear-gradient(180deg, #fde047 0%, #facc15 100%)',
+                                      border: '1px solid #eab308',
+                                      borderRadius: '3px 6px 6px 6px',
+                                      boxShadow: '0 2px 4px rgba(0,0,0,0.08)',
+                                    }}
+                                  />
+                                </div>
+                              );
+                            })()}
                           </div>
                           <div className="drive-card-footer">
                             <div style={{ minWidth: 0, flex: 1 }}>
@@ -1885,9 +1947,15 @@ export default function App() {
                                   {folder.name}
                                 </span>
                               </div>
-                              {(folder.modified_at || folder.created_at) && (
+                              {(folder.modified_at || folder.created_at || folderCacheRef.current[folder.id]) && (
                                 <div style={{ fontSize: 11, color: '#64748b', marginTop: 2, paddingLeft: 22, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {formatDate(folder.modified_at || folder.created_at)}
+                                  {folder.modified_at || folder.created_at ? formatDate(folder.modified_at || folder.created_at) : ''}
+                                  {folderCacheRef.current[folder.id] && (
+                                    <span>
+                                      {folder.modified_at || folder.created_at ? ' · ' : ''}
+                                      {(folderCacheRef.current[folder.id].folders?.length || 0) + (folderCacheRef.current[folder.id].files?.length || 0)} items
+                                    </span>
+                                  )}
                                 </div>
                               )}
                             </div>
