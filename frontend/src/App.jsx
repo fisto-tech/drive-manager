@@ -3426,6 +3426,110 @@ function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpd
     }
   }
 
+  async function handleGrantAll() {
+    setBusyId('all');
+    try {
+      const toGrant = eligibleEmployees.filter((emp) => !permByUserId[emp.id]);
+      for (const emp of toGrant) {
+        try {
+          if (isFile) {
+            await api.grantFilePermission({
+              gdrive_file_id: fileKey,
+              owner_id: folder.owner_id || 0,
+              granted_to_user_id: emp.id,
+            });
+          } else {
+            await api.grantPermission({
+              target_owner_id: folder.owner_id,
+              granted_to_user_id: emp.id,
+              access_type: 'specific',
+              folder_id: folder.id,
+            });
+          }
+        } catch (err) {
+          if (!/already exists/i.test(err.message)) {
+            throw err;
+          }
+        }
+      }
+      await load();
+      onUpdated();
+      notify('success', 'Granted access to all employees. You can now revoke individual employees.');
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRevokeAll() {
+    setBusyId('all');
+    try {
+      const toRevoke = eligibleEmployees
+        .map((emp) => permByUserId[emp.id])
+        .filter(Boolean);
+      for (const perm of toRevoke) {
+        if (isFile) {
+          await api.revokeFilePermission(perm.id);
+        } else {
+          await api.revokePermission(perm.id);
+        }
+      }
+      await load();
+      onUpdated();
+      notify('success', 'Revoked access for all employees.');
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRevokeFromAll(excludedEmp) {
+    setBusyId(excludedEmp.id);
+    try {
+      if (isFile) {
+        await api.toggleFileVisibility(fileKey, false);
+      } else {
+        await api.toggleFolderVisibility(folder.id, false);
+      }
+      setVisibleToAll(false);
+
+      const toGrant = eligibleEmployees.filter(
+        (emp) => emp.id !== excludedEmp.id && !permByUserId[emp.id]
+      );
+      for (const emp of toGrant) {
+        try {
+          if (isFile) {
+            await api.grantFilePermission({
+              gdrive_file_id: fileKey,
+              owner_id: folder.owner_id || 0,
+              granted_to_user_id: emp.id,
+            });
+          } else {
+            await api.grantPermission({
+              target_owner_id: folder.owner_id,
+              granted_to_user_id: emp.id,
+              access_type: 'specific',
+              folder_id: folder.id,
+            });
+          }
+        } catch (err) {
+          if (!/already exists/i.test(err.message)) {
+            throw err;
+          }
+        }
+      }
+      await load();
+      onUpdated();
+      notify('success', `Revoked access for ${excludedEmp.name}.`);
+    } catch (err) {
+      notify('error', err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const permByUserId = {};
   for (const p of folderPerms) {
     permByUserId[p.granted_to_user_id] = p;
@@ -3538,7 +3642,31 @@ function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpd
               )}
 
               <div>
-                <div className="access-section-title">EMPLOYEE ACCESS (IN-APP)</div>
+                <div className="access-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>EMPLOYEE ACCESS (IN-APP)</span>
+                  {eligibleEmployees.length > 0 && (
+                    <span style={{ display: 'inline-flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-grant"
+                        style={{ padding: '2px 8px', fontSize: 11 }}
+                        disabled={busyId === 'all' || eligibleEmployees.every((e) => permByUserId[e.id])}
+                        onClick={handleGrantAll}
+                      >
+                        Grant All
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-revoke"
+                        style={{ padding: '2px 8px', fontSize: 11 }}
+                        disabled={busyId === 'all' || eligibleEmployees.every((e) => !permByUserId[e.id])}
+                        onClick={handleRevokeAll}
+                      >
+                        Revoke All
+                      </button>
+                    </span>
+                  )}
+                </div>
                 <div className="access-list">
                   {eligibleEmployees.length === 0 ? (
                     <div style={{ fontSize: 12, color: '#64748b', padding: 8 }}>
@@ -3555,9 +3683,14 @@ function ManageAccessModal({ folder, employees: initialEmployees, onClose, onUpd
                         >
                           <span>{emp.name}</span>
                           {visibleToAll ? (
-                            <span style={{ fontSize: 12, fontWeight: 600, color: '#16a34a' }}>
-                              Granted (All)
-                            </span>
+                            <button
+                              type="button"
+                              className="btn-revoke"
+                              disabled={busyId === emp.id || busyId === 'all'}
+                              onClick={() => handleRevokeFromAll(emp)}
+                            >
+                              Revoke
+                            </button>
                           ) : isGranted ? (
                             <button
                               type="button"

@@ -587,6 +587,11 @@ if ($method === 'GET' && $action === 'download') {
     $disposition = !empty($_GET['inline']) ? 'inline' : 'attachment';
     $token = getValidGoogleAccessToken($pdo);
     if (!ctype_digit($fileId) && $token) {
+        if ($disposition === 'attachment') {
+            gdriveSetPublicAccess($token, $fileId, true);
+            header('Location: https://drive.google.com/uc?export=download&id=' . urlencode($fileId));
+            exit;
+        }
         $name = basename((string)($_GET['name'] ?? 'download'));
         $mime = !empty($_GET['mime']) ? $_GET['mime'] : 'application/octet-stream';
         if ($mime === 'application/pdf' && !preg_match('/\.pdf$/i', $name)) {
@@ -621,6 +626,11 @@ if ($method === 'GET' && $action === 'download') {
     if (!empty($file['gdrive_id'])) {
         $token = getValidGoogleAccessToken($pdo);
         if ($token) {
+            if ($disposition === 'attachment') {
+                gdriveSetPublicAccess($token, $file['gdrive_id'], true);
+                header('Location: https://drive.google.com/uc?export=download&id=' . urlencode($file['gdrive_id']));
+                exit;
+            }
             header('Content-Description: File Transfer');
             header('Content-Type: ' . ($file['mime_type'] ?: 'application/octet-stream'));
             header('Content-Disposition: attachment; filename="' . basename($file['name']) . '"');
